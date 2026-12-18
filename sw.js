@@ -1,6 +1,6 @@
 // Negociaciones PDV — guarda la app para abrirla sin señal.
 // Los datos de clientes NO pasan por acá: los guarda la propia app en el celular de cada usuario.
-const CACHE = 'negpdv-v1';
+const CACHE = 'negpdv-v2';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
