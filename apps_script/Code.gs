@@ -1,26 +1,62 @@
 /**
- * Negociaciones PDV — API de la app para promotores, supervisores y jefe de ventas.
+ * Negociaciones PDV — planilla de datos + API de la app.
  *
  * Va pegado en Extensiones > Apps Script de la planilla "Negociaciones_PDV_datos".
- * Lee las pestañas PDV, VENTA, CONTRATOS, PENDIENTES, USUARIOS y CONFIG,
- * revisa la contraseña (celular) del lado de Google y devuelve solo los clientes
- * de cada perfil. Los celulares nunca salen de la planilla.
  *
- * Implementar: Implementar > Nueva implementación > Aplicación web
- *   - Ejecutar como: Yo
- *   - Quién tiene acceso: Cualquier usuario
+ * CADA MES (vos):
+ *   1. Pegá las bases en sus pestañas, tal cual salen de tu Mapeo General:
+ *        NEGOCIACIONES, BULTOS, PADRON  -> como están
+ *        VENTA                          -> la tabla dinámica de la venta (ver pestaña LEEME)
+ *   2. Menú "Negociaciones PDV" > "Actualizar datos de la app".
+ *   La app toma los datos nuevos la próxima vez que cada uno la abre.
+ *
+ * A MANO (cuando cambie algo): CONTRATOS, PENDIENTES, POLO, MESAS, REASIGNAR, USUARIOS, CONFIG.
+ * La pestaña APP la arma el script: no la edites.
+ *
+ * Implementar una vez: Implementar > Nueva implementación > Aplicación web
+ *   Ejecutar como: Yo · Quién tiene acceso: Cualquier usuario
  */
 
-var HOJAS = { PDV: 'PDV', VENTA: 'VENTA', CONTRATOS: 'CONTRATOS', PEND: 'PENDIENTES', USR: 'USUARIOS', CFG: 'CONFIG' };
-var TOKEN_DIAS = 60;      // la sesión dura 60 días en el celular
-var MAX_FALLOS = 5;       // intentos fallidos antes de bloquear 15 minutos
-var MAX_MESES = 12;       // meses de venta que muestra la app
+var HOJAS = {
+  NEG: 'NEGOCIACIONES', BUL: 'BULTOS', PAD: 'PADRON', VEN: 'VENTA',
+  CON: 'CONTRATOS', PEN: 'PENDIENTES', POLO: 'POLO', MESAS: 'MESAS', REA: 'REASIGNAR',
+  USR: 'USUARIOS', CFG: 'CONFIG', APP: 'APP'
+};
+var TOKEN_DIAS = 60;   // la sesión dura 60 días en el celular
+var MAX_FALLOS = 5;    // intentos fallidos antes de bloquear 15 minutos
+var MAX_MESES = 12;    // meses de venta que muestra la app
+var COINCIDE_DIAS = 60; // contrato y Chess "coinciden" si vencen con menos de 60 días de diferencia
+
+/* ================= menú ================= */
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Negociaciones PDV')
+    .addItem('Actualizar datos de la app', 'actualizarApp')
+    .addItem('Ver cuántos PDV ve cada perfil', 'probar')
+    .addToUi();
+}
+
+function actualizarApp() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var r = procesar_();
+  var msg = 'Listo: ' + r.pdv + ' PDV con negociación · venta ' + r.meses + (r.avisos.length ? '\n\nRevisar:\n- ' + r.avisos.join('\n- ') : '');
+  try { SpreadsheetApp.getUi().alert('Datos de la app actualizados', msg, SpreadsheetApp.getUi().ButtonSet.OK); }
+  catch (e) { ss.toast(msg, 'Negociaciones PDV', 10); }
+}
+
+function probar() {
+  var A = leerApp_(), P = listarPerfiles_(leerTabla_(HOJAS.USR), A);
+  var l = ['PDV: ' + A.pdv.length + ' · meses: ' + A.meta.meses.join(', ')];
+  P.prom.forEach(function (p) { l.push('Promotor ' + p.nombre + ' (VDR ' + p.id + '): ' + p.n + ' PDV'); });
+  P.sup.forEach(function (s) { l.push('Supervisor ' + s.nombre + ' (' + s.id + '): ' + s.n + ' PDV'); });
+  P.jefe.forEach(function (j) { l.push('Jefe ' + j.nombre + ': ' + j.n + ' PDV'); });
+  Logger.log(l.join('\n'));
+  try { SpreadsheetApp.getUi().alert(l.join('\n')); } catch (e) {}
+}
 
 /* ================= entrada web ================= */
 
-function doGet(e) {
-  return responder_((e && e.parameter) || {});
-}
+function doGet(e) { return responder_((e && e.parameter) || {}); }
 
 function doPost(e) {
   var q = {};
@@ -41,15 +77,10 @@ function responder_(q) {
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
 
-/* ================= acciones ================= */
-
 function perfiles_() {
-  var cache = CacheService.getScriptCache();
-  var hit = cache.get('perfiles');
+  var cache = CacheService.getScriptCache(), hit = cache.get('perfiles');
   if (hit) return JSON.parse(hit);
-  var T = leerTablas_();
-  var D = construirDatos_(T, fmtFecha_());
-  var out = listarPerfiles_(T.USR, D);
+  var out = listarPerfiles_(leerTabla_(HOJAS.USR), leerApp_());
   try { cache.put('perfiles', JSON.stringify(out), 300); } catch (e) {}
   return out;
 }
@@ -60,54 +91,71 @@ function login_(rol, id, clave) {
   var key = 'f_' + rol + '_' + id.replace(/[^\w]/g, '').slice(0, 60);
   var fallos = Number(cache.get(key) || 0);
   if (fallos >= MAX_FALLOS) return { ok: false, error: 'Demasiados intentos. Probá de nuevo en 15 minutos.' };
-
-  var T = leerTablas_();
-  var u = buscarUsuario_(T.USR, rol, id);
+  var USR = leerTabla_(HOJAS.USR), u = buscarUsuario_(USR, rol, id);
   if (!u || !u.cel || canon_(clave) !== canon_(u.cel)) {
     cache.put(key, String(fallos + 1), 900);
     return { ok: false, error: 'Contraseña incorrecta. Es tu número de celular con característica, sin 0 ni 15.' };
   }
   cache.remove(key);
-  var D = construirDatos_(T, fmtFecha_());
-  return respuestaDatos_(u, D, firmar_({ r: u.rol, i: u.id, e: Date.now() + TOKEN_DIAS * 864e5 }), T.USR);
+  return respuestaDatos_(u, leerApp_(), firmar_({ r: u.rol, i: u.id, e: Date.now() + TOKEN_DIAS * 864e5 }), USR);
 }
 
 function datos_(token) {
   var t = verificar_(token);
   if (!t) return { ok: false, sesion: false, error: 'La sesión venció. Entrá de nuevo con tu celular.' };
-  var T = leerTablas_();
-  var u = buscarUsuario_(T.USR, t.r, t.i);
+  var USR = leerTabla_(HOJAS.USR), u = buscarUsuario_(USR, t.r, t.i);
   if (!u) return { ok: false, sesion: false, error: 'Tu usuario no está activo. Consultá con el analista.' };
-  var D = construirDatos_(T, fmtFecha_());
-  return respuestaDatos_(u, D, token, T.USR);
+  return respuestaDatos_(u, leerApp_(), token, USR);
 }
 
-/* ================= lectura de la planilla ================= */
+/* ================= planilla ================= */
 
-function leerTablas_() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  function tabla(nombre, opcional) {
-    var sh = ss.getSheetByName(nombre);
-    if (!sh) { if (opcional) return []; throw new Error('falta la pestaña ' + nombre); }
-    var v = sh.getDataRange().getValues();
-    if (v.length < 2) return [];
-    var h = v[0].map(function (x) { return norm_(x); });
-    return v.slice(1).filter(function (r) { return r.some(function (c) { return c !== '' && c !== null; }); })
-      .map(function (r) { var o = {}; h.forEach(function (k, i) { if (k) o[k] = r[i]; }); return o; });
-  }
-  return {
-    tz: ss.getSpreadsheetTimeZone(),
-    PDV: tabla(HOJAS.PDV), VENTA: tabla(HOJAS.VENTA), CONTRATOS: tabla(HOJAS.CONTRATOS, true),
-    PEND: tabla(HOJAS.PEND, true), USR: tabla(HOJAS.USR), CFG: tabla(HOJAS.CFG, true)
-  };
-}
+function hoja_(nombre) { return SpreadsheetApp.getActiveSpreadsheet().getSheetByName(nombre); }
 
 function fmtFecha_() {
   var tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
   return function (d, f) { return Utilities.formatDate(d, tz, f); };
 }
 
-/* ================= lógica (pura, sin servicios de Google) ================= */
+/** Lee una pestaña como lista de objetos {columna normalizada: valor}. */
+function leerTabla_(nombre, opcional) {
+  var sh = hoja_(nombre);
+  if (!sh) { if (opcional) return []; throw new Error('falta la pestaña ' + nombre); }
+  return aObjetos_(sh.getDataRange().getValues());
+}
+
+function procesar_() {
+  var T = {
+    NEG: leerTabla_(HOJAS.NEG), BUL: leerTabla_(HOJAS.BUL, true), PAD: leerTabla_(HOJAS.PAD, true),
+    VEN: leerTabla_(HOJAS.VEN, true), CON: leerTabla_(HOJAS.CON, true), PEN: leerTabla_(HOJAS.PEN, true),
+    POLO: leerTabla_(HOJAS.POLO, true), MESAS: leerTabla_(HOJAS.MESAS, true), REA: leerTabla_(HOJAS.REA, true),
+    USR: leerTabla_(HOJAS.USR), CFG: leerTabla_(HOJAS.CFG, true)
+  };
+  var fd = fmtFecha_();
+  var D = construir_(T, fd, fd(new Date(), 'yyyy-MM-dd'));
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName(HOJAS.APP) || ss.insertSheet(HOJAS.APP);
+  sh.clearContents();
+  var rows = [['Cod cliente', 'VDR', 'Mesa', 'Datos (lo arma el script, no editar)']].concat(D.pdv.map(function (p) {
+    return [p.c, p.vdr == null ? '' : p.vdr, p.mesa || '', JSON.stringify(p)];
+  }));
+  sh.getRange(1, 1, rows.length, 4).setValues(rows);
+  PropertiesService.getScriptProperties().setProperty('META', JSON.stringify(D.meta));
+  CacheService.getScriptCache().remove('perfiles');
+  return { pdv: D.pdv.length, meses: etiquetaMeses_(D.meta.meses), avisos: D.avisos };
+}
+
+function leerApp_() {
+  var sh = hoja_(HOJAS.APP), meta = PropertiesService.getScriptProperties().getProperty('META');
+  if (!sh || sh.getLastRow() < 2 || !meta) { procesar_(); sh = hoja_(HOJAS.APP); meta = PropertiesService.getScriptProperties().getProperty('META'); }
+  var v = sh.getRange(2, 4, sh.getLastRow() - 1, 1).getValues();
+  return { meta: JSON.parse(meta), pdv: v.filter(function (r) { return r[0]; }).map(function (r) { return JSON.parse(r[0]); }) };
+}
+
+/* ================= lógica pura (sin servicios de Google) ================= */
+
+var MESES_ = { ENE: 1, FEB: 2, MAR: 3, ABR: 4, MAY: 5, JUN: 6, JUL: 7, AGO: 8, SEP: 9, OCT: 10, NOV: 11, DIC: 12 };
+var MES_TXT_ = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+var MESAS_DEF_ = { 'AG': 'AG', 'GONZALEZ': 'Carlos Paz', 'BONO': 'Río 3', 'TEMPORADA': 'Temporada', 'BADESSO': 'Sup. Badesso (sin mesa)' };
 
 var TAGS_ = [
   ['Exclusividad', /EXCLUSIV/],
@@ -118,24 +166,66 @@ var TAGS_ = [
 ];
 
 function norm_(s) {
-  return String(s == null ? '' : s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9%]+/g, ' ').trim();
+  return String(s == null ? '' : s)
+    .replace(/¢/g, 'o').replace(/¡/g, 'i').replace(/£/g, 'u').replace(/¤/g, 'n').replace(/‚/g, 'e') // acentos rotos de Chess
+    .toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9%]+/g, ' ').trim();
 }
 
-/** Busca el valor de una columna por varios nombres posibles. */
+function esFila_(r) { return r.some(function (c) { return c !== '' && c !== null; }); }
+
+/** Convierte valores de una hoja en objetos. Soporta la fila extra de tipos de Chess (FECHA, ENTERO...). */
+function aObjetos_(v) {
+  if (!v || v.length < 2) return [];
+  var h1 = v[0], ini = 1, h = h1.slice();
+  var tipos = (v[1] || []).filter(function (x) { return /^(FECHA|ENTERO|CAR[AÁ]CTER|DECIMAL|NUM[EÉ]RICO)$/i.test(String(x).trim()); }).length;
+  if (tipos >= 2) { h = h1.map(function (x, i) { return x !== '' && x !== null ? x : v[1][i]; }); ini = 2; }
+  var keys = [], seen = {};
+  h.forEach(function (x) { var k = norm_(x); keys.push(k && !seen[k] ? k : ''); if (k) seen[k] = 1; });
+  return v.slice(ini).filter(esFila_).map(function (r) { var o = {}; keys.forEach(function (k, i) { if (k) o[k] = r[i]; }); return o; });
+}
+
+/** Valor de una columna por varios nombres posibles (también "Suma de ..."). */
 function col_(o, nombres) {
   for (var i = 0; i < nombres.length; i++) {
     var k = norm_(nombres[i]);
-    if (Object.prototype.hasOwnProperty.call(o, k)) {
-      var v = o[k];
-      if (v !== '' && v !== null && v !== undefined) return v;
+    var cands = [k, 'suma de ' + k, 'sum of ' + k, 'total ' + k];
+    for (var j = 0; j < cands.length; j++) {
+      if (Object.prototype.hasOwnProperty.call(o, cands[j])) {
+        var v = o[cands[j]];
+        if (v !== '' && v !== null && v !== undefined) return v;
+      }
     }
   }
   return null;
 }
 
+var CP1252_ = { '€': 0x80, '‚': 0x82, 'ƒ': 0x83, '„': 0x84, '…': 0x85, '†': 0x86, '‡': 0x87, 'ˆ': 0x88, '‰': 0x89, 'Š': 0x8a,
+  '‹': 0x8b, 'Œ': 0x8c, 'Ž': 0x8e, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '•': 0x95, '–': 0x96, '—': 0x97, '˜': 0x98,
+  '™': 0x99, 'š': 0x9a, '›': 0x9b, 'œ': 0x9c, 'ž': 0x9e, 'Ÿ': 0x9f };
+var ROTOS_ = [[/CAF\?\?/g, 'CAFÉ'], [/PIZZER\?\?A/g, 'PIZZERÍA'], [/ESTACI\?\?N/g, 'ESTACIÓN'], [/VER\?NICA/g, 'VERÓNICA'],
+  [/MAR\?A\b/g, 'MARÍA'], [/CI\?N\b/g, 'CIÓN'], [/GASTRONOM\?A/g, 'GASTRONOMÍA']];
+
+/** Arregla acentos rotos que vienen de Chess (MUÃ‘OZ -> MUÑOZ, CAF?? -> CAFÉ). */
+function arreglar_(s) {
+  if (/[ÃÂ]/.test(s)) {
+    try {
+      var b = '';
+      for (var i = 0; i < s.length; i++) {
+        var ch = s.charAt(i), code = s.charCodeAt(i);
+        if (CP1252_[ch] != null) b += String.fromCharCode(CP1252_[ch]);
+        else if (code < 256) b += ch;
+        else throw new Error('x');
+      }
+      s = decodeURIComponent(escape(b));
+    } catch (e) {}
+  }
+  for (var j = 0; j < ROTOS_.length; j++) s = s.replace(ROTOS_[j][0], ROTOS_[j][1]);
+  return s;
+}
+
 function txt_(v) {
   if (v === null || v === undefined) return null;
-  var s = String(v).trim();
+  var s = arreglar_(String(v).trim());
   return s && s !== '0' && s !== '-' ? s : null;
 }
 
@@ -149,26 +239,56 @@ function num_(v) {
   return isFinite(n) ? n : null;
 }
 
+function esFecha_(v) { return Object.prototype.toString.call(v) === '[object Date]' && !isNaN(v); }
+
 function fecha_(v, fd) {
   if (v === null || v === undefined || v === '') return null;
-  if (Object.prototype.toString.call(v) === '[object Date]') return isNaN(v) ? null : fd(v, 'yyyy-MM-dd');
+  if (esFecha_(v)) return fd(v, 'yyyy-MM-dd');
   var s = String(v).trim(), m;
   if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})/))) return m[1] + '-' + m[2] + '-' + m[3];
   if ((m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/))) return m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
   return null;
 }
 
-function mes_(v, fd) {
-  if (Object.prototype.toString.call(v) === '[object Date]') return isNaN(v) ? null : fd(v, 'yyyy-MM');
-  var s = String(v || '').trim(), m;
-  if ((m = s.match(/^(\d{4})-(\d{2})/))) return m[1] + '-' + m[2];
-  if ((m = s.match(/^(\d{1,2})\/(\d{4})$/))) return m[2] + '-' + ('0' + m[1]).slice(-2);
-  if ((m = s.match(/^\d{1,2}\/(\d{1,2})\/(\d{4})$/))) return m[2] + '-' + ('0' + m[1]).slice(-2);
-  return null;
+/** Período de Chess ("(001) ENE 2026", "(0012) 01 DIC 2026 - 17 DIC 2026") o fecha -> {mes:'2026-12', hasta:'17/12'|null} */
+function periodo_(v, fd) {
+  if (esFecha_(v)) return { mes: fd(v, 'yyyy-MM'), hasta: null };
+  var s = String(v || '').toUpperCase(), m;
+  if ((m = s.match(/^(\d{4})-(\d{2})/))) return { mes: m[1] + '-' + m[2], hasta: null };
+  if ((m = s.match(/^(\d{1,2})\/(\d{4})$/))) return { mes: m[2] + '-' + ('0' + m[1]).slice(-2), hasta: null };
+  var all = s.match(/(ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEP|OCT|NOV|DIC)\s+(\d{4})/g);
+  if (!all) return null;
+  m = all[0].match(/(\w{3})\s+(\d{4})/);
+  var mes = m[2] + '-' + ('0' + MESES_[m[1]]).slice(-2), hasta = null;
+  var r = s.match(/-\s*(\d{1,2})\s+(ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEP|OCT|NOV|DIC)\s+(\d{4})/);
+  if (r) hasta = ('0' + r[1]).slice(-2) + '/' + ('0' + MESES_[r[2]]).slice(-2);
+  return { mes: mes, hasta: hasta };
 }
 
-/** "TOTAL CERVEZAS 25% | TOTAL AGUAS 32%" -> [["TOTAL CERVEZAS",25],["TOTAL AGUAS",32]] */
-function pcts_(v) {
+function etiquetaMeses_(M) {
+  if (!M.length) return 'sin venta';
+  var a = M[0], b = M[M.length - 1];
+  return MES_TXT_[+a.slice(5) - 1] + ' ' + a.slice(0, 4) + ' a ' + MES_TXT_[+b.slice(5) - 1] + ' ' + b.slice(0, 4);
+}
+
+function categoria_(un) {
+  var s = String(un == null ? '' : un).toUpperCase().trim(), n = parseInt(s, 10);
+  if (/CERVEZA/.test(s) || n === 1) return 'bc';
+  if (/\bUNG\b/.test(s) || n === 3) return 'bun';
+  if (/AGUA/.test(s) || n === 4) return 'bag';
+  return 'bot';
+}
+
+function pctLista_(rows, campoDesc, campoPct) {
+  var out = [];
+  rows.forEach(function (o) {
+    var p = num_(col_(o, campoPct)), d = txt_(col_(o, campoDesc));
+    if (p && p > 0 && d) out.push([d, Math.round(p * 100) / 100]);
+  });
+  return out;
+}
+
+function pctsTexto_(v) {
   var s = txt_(v);
   if (!s) return [];
   return s.split('|').map(function (x) { return x.trim(); }).filter(String).map(function (x) {
@@ -200,11 +320,8 @@ function rolDe_(perfil) {
 
 function usuarios_(USR) {
   return USR.map(function (o) {
-    var rol = rolDe_(col_(o, ['Perfil']));
-    var vdr = num_(col_(o, ['VDR']));
-    var mesa = txt_(col_(o, ['Mesa']));
-    var nombre = txt_(col_(o, ['Nombre'])) || '';
-    var activo = norm_(col_(o, ['Activo']) || 'SI') !== 'no';
+    var rol = rolDe_(col_(o, ['Perfil'])), vdr = num_(col_(o, ['VDR'])), mesa = txt_(col_(o, ['Mesa']));
+    var nombre = txt_(col_(o, ['Nombre'])) || '', activo = norm_(col_(o, ['Activo']) || 'SI') !== 'no';
     var id = rol === 'prom' ? (vdr == null ? '' : String(vdr)) : rol === 'sup' ? (mesa || '') : nombre;
     return { rol: rol, id: id, nombre: nombre, vdr: vdr, mesa: mesa, cel: col_(o, ['Celular (contraseña)', 'Celular']), activo: activo };
   }).filter(function (u) { return u.rol && u.id && u.activo; });
@@ -216,103 +333,191 @@ function buscarUsuario_(USR, rol, id) {
   return null;
 }
 
-function construirDatos_(T, fd) {
-  // ---- venta por cliente y mes ----
-  var meses = {}, vrows = [];
-  T.VENTA.forEach(function (o) {
-    var c = num_(col_(o, ['Cod cliente'])), mk = mes_(col_(o, ['Mes', 'Período', 'Periodo']), fd);
-    if (c == null || !mk) return;
-    meses[mk] = 1;
-    vrows.push({ c: c, mk: mk, o: o });
+function agrupar_(rows, campo) {
+  var g = {};
+  rows.forEach(function (o) { var c = num_(col_(o, campo)); if (c != null) (g[c] = g[c] || []).push(o); });
+  return g;
+}
+
+function masFrecuente_(cnt) {
+  var best = null, n = -1;
+  for (var k in cnt) if (cnt[k] > n) { best = k; n = cnt[k]; }
+  return best;
+}
+
+/**
+ * Arma los datos de la app a partir de las bases.
+ * T: tablas como objetos · fd: formateador de fechas · hoy: 'yyyy-MM-dd'
+ */
+function construir_(T, fd, hoy) {
+  var avisos = [];
+  // ---- mesas por supervisor ----
+  var MESA = {};
+  for (var k in MESAS_DEF_) MESA[k] = MESAS_DEF_[k];
+  T.MESAS.forEach(function (o) {
+    var s = txt_(col_(o, ['Supervisor'])), m = txt_(col_(o, ['Mesa']));
+    if (s && m) MESA[String(s).toUpperCase()] = m;
   });
-  var M = Object.keys(meses).sort().slice(-MAX_MESES), Mi = {};
-  M.forEach(function (k, i) { Mi[k] = i; });
-  var V = {};
-  vrows.forEach(function (x) {
-    if (!(x.mk in Mi)) return;
-    var v = V[x.c] || (V[x.c] = { bu: 0, bc: 0, bun: 0, bag: 0, bot: 0, ib: 0, idc: 0, inet: 0, m: M.map(function () { return null; }) });
-    var o = x.o, b = num_(col_(o, ['Bultos'])) || 0;
-    v.bu += b; v.bc += num_(col_(o, ['Bultos cerveza'])) || 0; v.bun += num_(col_(o, ['Bultos UNG'])) || 0;
-    v.bag += num_(col_(o, ['Bultos aguas'])) || 0; v.bot += num_(col_(o, ['Bultos otros'])) || 0;
-    v.ib += num_(col_(o, ['Importe bruto', 'Importes brutos $'])) || 0;
-    v.idc += num_(col_(o, ['Descuento', 'Descuentos concedidos $'])) || 0;
-    v.inet += num_(col_(o, ['Importe neto', 'Importes netos $'])) || 0;
-    var i = Mi[x.mk];
-    v.m[i] = Math.round(((v.m[i] || 0) + b) * 10) / 10;
+  var SUP_DE_MESA = {};
+  for (var s in MESA) if (!SUP_DE_MESA[MESA[s]]) SUP_DE_MESA[MESA[s]] = s;
+
+  // ---- negociaciones (Chess) ----
+  var NEG = agrupar_(T.NEG.filter(function (o) { return norm_(col_(o, ['ANULADO', 'Anulado']) || 'NO') !== 'si'; }), ['Cliente']);
+  // ---- bultos ----
+  var BUL = agrupar_(T.BUL, ['Cliente']);
+  // ---- padrón ----
+  var PAD = {};
+  T.PAD.forEach(function (o) { var c = num_(col_(o, ['Cliente'])); if (c != null && !PAD[c]) PAD[c] = o; });
+  // ---- polo ----
+  var POLO = {};
+  T.POLO.forEach(function (o) {
+    var c = num_(col_(o, ['Cliente', 'Cod cliente']));
+    if (c != null) POLO[c] = norm_(col_(o, ['Programa POLO GASTRONÓMICO', 'Polo gastronómico', 'Polo']) || '') === 'si';
   });
 
-  // ---- contratos ----
+  // ---- venta (tabla dinámica o venta cruda) ----
+  var meses = {}, parcial = null, vrows = [], lastCli = null, lastPer = null;
+  T.VEN.forEach(function (o) {
+    var cRaw = col_(o, ['Cod. Cliente', 'Cod cliente', 'Cliente']), pRaw = col_(o, ['Periodos', 'Período', 'Mes']);
+    if (/total/i.test(String(cRaw || '')) || /total/i.test(String(pRaw || ''))) return;
+    var c = cRaw == null ? lastCli : num_(cRaw);
+    var per = pRaw == null ? lastPer : periodo_(pRaw, fd);
+    lastCli = c; lastPer = per;
+    if (c == null || !per) return;
+    meses[per.mes] = 1;
+    if (per.hasta) parcial = { mes: per.mes, hasta: per.hasta };
+    vrows.push({ c: c, mes: per.mes, o: o });
+  });
+  var M = Object.keys(meses).sort().slice(-MAX_MESES), Mi = {};
+  M.forEach(function (x, i) { Mi[x] = i; });
+  if (parcial && parcial.mes !== M[M.length - 1]) parcial = null;
+  var V = {};
+  vrows.forEach(function (x) {
+    if (!(x.mes in Mi)) return;
+    var v = V[x.c] || (V[x.c] = { bu: 0, bc: 0, bun: 0, bag: 0, bot: 0, ib: 0, idc: 0, inet: 0, m: M.map(function () { return null; }) });
+    var o = x.o, b = num_(col_(o, ['Cantidades Totales', 'Bultos'])) || 0;
+    v.bu += b; v[categoria_(col_(o, ['Unidad de Negocio']))] += b;
+    v.ib += num_(col_(o, ['IMP BRUTOS', 'Importe bruto'])) || 0;
+    v.idc += num_(col_(o, ['DESC CONCEDIDOS', 'Descuento'])) || 0;
+    v.inet += num_(col_(o, ['Importes Netos', 'Importe neto'])) || 0;
+    var i = Mi[x.mes];
+    v.m[i] = (v.m[i] || 0) + b;
+  });
+  if (!M.length) avisos.push('La pestaña VENTA está vacía o no tiene la columna Periodos.');
+
+  // ---- contratos y pendientes ----
   var C = {};
-  T.CONTRATOS.forEach(function (o) {
+  T.CON.forEach(function (o) {
     var c = num_(col_(o, ['Cod cliente']));
     if (c == null) return;
     (C[c] = C[c] || []).push({
       principal: norm_(col_(o, ['Principal']) || '') === 'si',
       car: txt_(col_(o, ['Carpeta'])), tipo: txt_(col_(o, ['Tipo de documento'])),
-      mot: txt_(col_(o, ['Lo que se le pide al PDV', 'MOTIVO (lo que se le pide al PDV)'])),
-      cp: txt_(col_(o, ['Compromiso del cliente', 'CONTRAPRESTACION (compromiso del cliente)'])),
-      vif: txt_(col_(o, ['Lo que da Vifood', 'Lo que da Vifood (referencia)'])),
-      ung: txt_(col_(o, ['Compromiso UNG', 'Compromiso UNG (referencia)'])),
+      mot: txt_(col_(o, ['Lo que se le pide al PDV'])), cp: txt_(col_(o, ['Compromiso del cliente'])),
+      vif: txt_(col_(o, ['Lo que da Vifood'])), ung: txt_(col_(o, ['Compromiso UNG'])),
       fa: fecha_(col_(o, ['Fecha acuerdo']), fd), fap: txt_(col_(o, ['Precisión fecha'])),
-      vc: fecha_(col_(o, ['Vence según contrato', 'Vence según el documento']), fd), vcp: txt_(col_(o, ['Precisión vencimiento'])),
+      vc: fecha_(col_(o, ['Vence según contrato']), fd), vcp: txt_(col_(o, ['Precisión vencimiento'])),
       dur: txt_(col_(o, ['Duración'])), ftxt: txt_(col_(o, ['Fecha (texto del contrato)'])),
-      vtxt: txt_(col_(o, ['Vigencia (texto del contrato)'])), url: txt_(col_(o, ['Link', 'Archivo']))
+      vtxt: txt_(col_(o, ['Vigencia (texto del contrato)'])), url: txt_(col_(o, ['Link']))
     });
   });
-
-  // ---- pendientes ----
   var P = {};
-  T.PEND.forEach(function (o) {
+  T.PEN.forEach(function (o) {
     var c = num_(col_(o, ['Cod cliente']));
     if (c == null) return;
     (P[c] = P[c] || []).push({ est: txt_(col_(o, ['Estado'])), com: txt_(col_(o, ['Comentario'])),
-      mes: txt_(col_(o, ['Mes / año', 'Mes'])), url: txt_(col_(o, ['Link'])) });
+      mes: txt_(col_(o, ['Mes / año'])), url: txt_(col_(o, ['Link'])) });
   });
 
-  // ---- PDV ----
-  var pdv = [];
-  T.PDV.forEach(function (o) {
-    var c = num_(col_(o, ['Cod cliente']));
-    if (c == null) return;
+  // ---- universo: clientes con negociación + clientes con contrato o contrato pendiente ----
+  var ids = {};
+  Object.keys(NEG).forEach(function (c) { ids[c] = 1; });
+  Object.keys(C).forEach(function (c) { ids[c] = 1; });
+  Object.keys(P).forEach(function (c) { ids[c] = 1; });
+
+  // mesa y supervisor más frecuentes por VDR (para clientes sin fila en NEGOCIACIONES)
+  var supPorVdr = {};
+  T.NEG.forEach(function (o) {
+    var v = num_(col_(o, ['VDR'])), s = txt_(col_(o, ['supervisor']));
+    if (v != null && s) { supPorVdr[v] = supPorVdr[v] || {}; supPorVdr[v][s] = (supPorVdr[v][s] || 0) + 1; }
+  });
+
+  var pdv = Object.keys(ids).map(Number).sort(function (a, b) { return a - b; }).map(function (c) {
+    var neg = NEG[c] || [], n0 = neg[0] || {}, pad = PAD[c] || {}, bul = BUL[c];
+    var vdr = num_(col_(n0, ['VDR'])); if (vdr == null) vdr = num_(col_(pad, ['Fuerza de venta 1 Personal comercial']));
+    var sup = txt_(col_(n0, ['supervisor'])); if (!sup && vdr != null && supPorVdr[vdr]) sup = masFrecuente_(supPorVdr[vdr]);
+    var ini = null, ven = null;
+    neg.forEach(function (o) {
+      var a = fecha_(col_(o, ['Fecha inicio']), fd), b = fecha_(col_(o, ['Fecha fin']), fd);
+      if (a && (!ini || a < ini)) ini = a;
+      if (b && (!ven || b > ven)) ven = b;
+    });
     var cts = C[c] || [], mi = 0;
     cts.forEach(function (x, i) { if (x.principal) mi = i; });
     var tagTxt = cts.map(function (x) { return (x.mot || '') + ' ' + (x.tipo || ''); }).join(' ').toUpperCase();
     var v = V[c] || { bu: 0, bc: 0, bun: 0, bag: 0, bot: 0, ib: 0, idc: 0, inet: 0, m: M.map(function () { return null; }) };
     var r = {
-      c: c, n: txt_(col_(o, ['Nombre de fantasía'])), r: txt_(col_(o, ['Razón social'])),
-      loc: txt_(col_(o, ['Localidad'])), mesa: txt_(col_(o, ['Mesa'])), sup: txt_(col_(o, ['Supervisor'])),
-      vdr: num_(col_(o, ['VDR'])), can: txt_(col_(o, ['Canal'])), sub: txt_(col_(o, ['Subcanal'])),
-      polo: norm_(col_(o, ['Polo gastronómico', 'Pertenece a un POLO GASTRONOMICO']) || '') === 'si',
-      ini: fecha_(col_(o, ['Inicio negociación', 'Inicio negociación (Chess)']), fd),
-      ven: fecha_(col_(o, ['Vence negociación', 'Vence (fin negociación Chess)']), fd),
-      dsc: pcts_(col_(o, ['Descuentos (grupo o SKU)', 'SKU o grupo con descuento (negociación)'])),
-      bf: num_(col_(o, ['Bultos fijos'])), ret: pcts_(col_(o, ['% retorno (grupo)'])),
-      ctrl: txt_(col_(o, ['Control contrato vs Chess'])), asig: txt_(col_(o, ['Nota asignación'])),
+      c: c,
+      n: txt_(col_(n0, ['Contacto', 'FANTASIA'])) || txt_(col_(pad, ['Nombre de fantasia'])),
+      r: txt_(col_(n0, ['Descripcion Cliente'])) || txt_(col_(pad, ['Razon social'])),
+      loc: txt_(col_(pad, ['Descripcion localidad'])),
+      sup: sup, mesa: sup ? (MESA[String(sup).toUpperCase()] || sup) : null, vdr: vdr,
+      can: txt_(col_(n0, ['canal'])) || txt_(col_(pad, ['canal'])),
+      sub: txt_(col_(n0, ['SUBCANAL'])) || txt_(col_(pad, ['Descripcion subcanal'])),
+      polo: !!POLO[c], ini: ini, ven: ven,
+      dsc: pctLista_(neg, ['Descripción'], ['Bonif. parc. cond. (%)']),
+      bf: bul ? bul.reduce(function (t, o) { return t + (num_(col_(o, ['Bultos Fijos'])) || 0); }, 0) : null,
+      ret: bul ? pctLista_(bul, ['Descripción'], ['Variables(%)']) : [],
       nct: cts.length, mi: cts.length ? mi : null,
       cts: cts.map(function (x) { var y = {}; for (var k in x) if (k !== 'principal' && x[k] != null) y[k] = x[k]; return y; }),
       pend: P[c] || [],
       tg: TAGS_.filter(function (t) { return t[1].test(tagTxt); }).map(function (t) { return t[0]; }),
-      m: v.m
+      m: v.m.map(function (x) { return x == null ? null : Math.round(x * 10) / 10; }),
+      bu: Math.round(v.bu * 100) / 100, bc: Math.round(v.bc * 10) / 10, bun: Math.round(v.bun * 10) / 10,
+      bag: Math.round(v.bag * 10) / 10, bot: Math.round(v.bot * 10) / 10,
+      ib: Math.round(v.ib), idc: Math.round(v.idc), inet: Math.round(v.inet),
+      pd: v.ib ? Math.round(v.idc / v.ib * 10000) / 10000 : null
     };
-    {
-      r.bu = Math.round(v.bu * 100) / 100; r.bc = Math.round(v.bc * 10) / 10; r.bun = Math.round(v.bun * 10) / 10;
-      r.bag = Math.round(v.bag * 10) / 10; r.bot = Math.round(v.bot * 10) / 10;
-      r.ib = Math.round(v.ib); r.idc = Math.round(v.idc); r.inet = Math.round(v.inet);
-      r.pd = v.ib ? Math.round(v.idc / v.ib * 10000) / 10000 : null;
-    }
-    for (var k in r) if (r[k] === null || (Array.isArray(r[k]) && !r[k].length && k !== 'm')) delete r[k];
-    pdv.push(r);
+    return r;
   });
+
+  // ---- temporada: se asigna al promotor con más PDV en la misma localidad ----
+  var proms = {};
+  usuarios_(T.USR).forEach(function (u) { if (u.rol === 'prom') proms[u.vdr] = 1; });
+  var porLoc = {}, mesaProm = {};
+  pdv.forEach(function (p) {
+    if (p.mesa === 'Temporada' || p.vdr === 998 || !proms[p.vdr]) return;
+    porLoc[p.loc] = porLoc[p.loc] || {}; porLoc[p.loc][p.vdr] = (porLoc[p.loc][p.vdr] || 0) + 1;
+    mesaProm[p.vdr] = mesaProm[p.vdr] || {}; mesaProm[p.vdr][p.mesa] = (mesaProm[p.vdr][p.mesa] || 0) + 1;
+  });
+  pdv.forEach(function (p) {
+    if (!(p.mesa === 'Temporada' || p.vdr === 998)) return;
+    var cand = porLoc[p.loc];
+    if (!cand) { avisos.push('Cliente ' + p.c + ' de temporada sin promotor en ' + (p.loc || 'su localidad') + ': cargalo en REASIGNAR.'); return; }
+    var de = 'VDR ' + p.vdr + ' · ' + (p.mesa || 'sin mesa');
+    p.vdr = Number(masFrecuente_(cand)); p.mesa = masFrecuente_(mesaProm[p.vdr]); p.sup = SUP_DE_MESA[p.mesa] || p.sup;
+    p.asig = 'Cliente de temporada (antes ' + de + '), asignado por localidad';
+  });
+  // ---- reasignaciones a mano ----
+  var byC = {};
+  pdv.forEach(function (p) { byC[p.c] = p; });
+  T.REA.forEach(function (o) {
+    var c = num_(col_(o, ['Cod cliente'])), v = num_(col_(o, ['VDR'])), p = byC[c];
+    if (!p || v == null) return;
+    var de = 'VDR ' + p.vdr + ' · ' + (p.mesa || 'sin mesa');
+    var m = txt_(col_(o, ['Mesa'])) || (mesaProm[v] ? masFrecuente_(mesaProm[v]) : p.mesa);
+    p.vdr = v; p.mesa = m; p.sup = SUP_DE_MESA[m] || p.sup;
+    p.asig = txt_(col_(o, ['Nota'])) || ('Reasignado a mano (antes ' + de + ')');
+  });
+
+  // ---- limpiar vacíos ----
+  pdv.forEach(function (r) { for (var k in r) if (r[k] === null || r[k] === '' || (Array.isArray(r[k]) && !r[k].length && k !== 'm')) delete r[k]; });
 
   var cfg = {};
   T.CFG.forEach(function (o) { var k = norm_(col_(o, ['Clave'])); if (k) cfg[k] = col_(o, ['Valor']); });
-  var act = cfg['datos actualizados al'];
   return {
-    meta: {
-      meses: M, fuente: txt_(cfg['fuente']), nota: txt_(cfg['nota de cobertura']),
-      actualizado: act ? (fecha_(act, fd) || txt_(act)) : null
-    },
-    pdv: pdv
+    meta: { meses: M, parcial: parcial, fuente: txt_(cfg['fuente']), nota: txt_(cfg['nota de cobertura']), actualizado: hoy },
+    pdv: pdv, avisos: avisos
   };
 }
 
@@ -323,13 +528,12 @@ function etiquetas_(USR) {
 }
 
 function listarPerfiles_(USR, D) {
-  var us = usuarios_(USR), out = { ok: true, prom: [], sup: [], jefe: [], vdr: etiquetas_(USR), meta: D.meta };
-  us.forEach(function (u) {
+  var out = { ok: true, prom: [], sup: [], jefe: [], vdr: etiquetas_(USR), meta: D.meta };
+  usuarios_(USR).forEach(function (u) {
     if (u.rol === 'prom') {
       var mine = D.pdv.filter(function (p) { return String(p.vdr) === u.id; }), cnt = {};
       mine.forEach(function (p) { cnt[p.mesa] = (cnt[p.mesa] || 0) + 1; });
-      var mesa = Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a]; })[0] || '';
-      out.prom.push({ id: u.id, nombre: u.nombre, mesa: mesa, n: mine.length });
+      out.prom.push({ id: u.id, nombre: u.nombre, mesa: masFrecuente_(cnt) || '', n: mine.length });
     } else if (u.rol === 'sup') {
       var a = D.pdv.filter(function (p) { return p.mesa === u.id; }), vs = {};
       a.forEach(function (p) { if (p.vdr != null) vs[p.vdr] = 1; });
@@ -349,46 +553,29 @@ function filtrar_(u, pdv) {
 }
 
 function respuestaDatos_(u, D, token, USR) {
-  return {
-    ok: true, token: token,
-    perfil: { rol: u.rol, id: u.id, nombre: u.nombre, mesa: u.mesa },
-    vdr: etiquetas_(USR), meta: D.meta, pdv: filtrar_(u, D.pdv)
-  };
+  return { ok: true, token: token, perfil: { rol: u.rol, id: u.id, nombre: u.nombre, mesa: u.mesa },
+    vdr: etiquetas_(USR), meta: D.meta, pdv: filtrar_(u, D.pdv) };
 }
 
 /* ================= sesión firmada ================= */
 
 function secreto_() {
-  var p = PropertiesService.getScriptProperties();
-  var s = p.getProperty('SECRETO');
+  var p = PropertiesService.getScriptProperties(), s = p.getProperty('SECRETO');
   if (!s) { s = Utilities.getUuid() + Utilities.getUuid(); p.setProperty('SECRETO', s); }
   return s;
 }
 
 function firmar_(obj) {
   var body = Utilities.base64EncodeWebSafe(JSON.stringify(obj));
-  var sig = Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(body, secreto_()));
-  return body + '.' + sig;
+  return body + '.' + Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(body, secreto_()));
 }
 
 function verificar_(token) {
   if (!token || String(token).indexOf('.') < 0) return null;
   var parts = String(token).split('.');
-  var sig = Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(parts[0], secreto_()));
-  if (sig !== parts[1]) return null;
+  if (Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(parts[0], secreto_())) !== parts[1]) return null;
   try {
     var obj = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString());
     return obj && obj.e > Date.now() ? obj : null;
   } catch (e) { return null; }
-}
-
-/** Para probar desde el editor: muestra cuántos PDV ve cada perfil. */
-function probar() {
-  var T = leerTablas_();
-  var D = construirDatos_(T, fmtFecha_());
-  var P = listarPerfiles_(T.USR, D);
-  Logger.log('PDV: ' + D.pdv.length + ' · meses: ' + D.meta.meses.join(', '));
-  P.prom.forEach(function (p) { Logger.log('Promotor ' + p.nombre + ' (VDR ' + p.id + '): ' + p.n + ' PDV'); });
-  P.sup.forEach(function (s) { Logger.log('Supervisor ' + s.nombre + ' (' + s.id + '): ' + s.n + ' PDV'); });
-  P.jefe.forEach(function (j) { Logger.log('Jefe ' + j.nombre + ': ' + j.n + ' PDV'); });
 }

@@ -295,14 +295,15 @@ const EST={venc:'Vencido',v30:'Vence ≤30 d',v90:'Vence 31–90 d',vig:'Vigente
 let PF={prom:[],sup:[],jefe:[],vdr:{}};
 const vName=v=>v==null?'Sin VDR':PF.vdr[v]?`${PF.vdr[v]} (VDR ${v})`:`VDR ${v}`;
 const supName=m=>(PF.sup.find(x=>x.id===m)||{}).nombre||'';
-let PER='',PERY='',TRL='';
+let PER='',PERY='',TRL='',NC=0;
 function period(){
   const mv=META.meses||[],f=x=>MES[+x.slice(5)-1],y=x=>x.slice(0,4);
+  const par=META.parcial&&META.parcial.mes===mv[mv.length-1]?META.parcial:null;NC=par?mv.length-1:mv.length;
   if(!mv.length){PER=PERY=TRL='';}
-  else{const a=mv[0],b=mv[mv.length-1];PER=`${f(a)}–${f(b)}`;PERY=y(a)===y(b)?`${PER} ${y(b)}`:`${f(a)} ${y(a)}–${f(b)} ${y(b)}`;
-    TRL=mv.length>=6?`${f(mv[mv.length-3])}–${f(b)} vs ${f(mv[mv.length-6])}–${f(mv[mv.length-4])}`:'';}
+  else{const a=mv[0],b=mv[mv.length-1],c=mv[NC-1];PER=`${f(a)}–${f(b)}`;PERY=y(a)===y(b)?`${PER} ${y(b)}`:`${f(a)} ${y(a)}–${f(b)} ${y(b)}`;
+    TRL=NC>=6?`${f(mv[NC-3])}–${f(c)} vs ${f(mv[NC-6])}–${f(mv[NC-4])}`:'';}
   document.querySelectorAll('.perB').forEach(e=>e.textContent='bultos '+PERY);
-  $('asof').textContent=`Hoy ${T.toLocaleDateString('es-AR')}`+(META.actualizado?` · datos al ${fD(META.actualizado)}`:'')+(PERY?` · venta ${PERY}`:'');
+  $('asof').textContent=`Hoy ${T.toLocaleDateString('es-AR')}`+(META.actualizado?` · datos al ${fD(META.actualizado)}`:'')+(PERY?` · venta ${PERY}`:'')+(par?` (${f(par.mes)} hasta el ${par.hasta})`:'');
 }
 let ALL=[],BY={},S={perfil:null,mesa:'',vdr:'',q:'',est:'',can:'',tag:'',polo:false,sinct:false,sort:'ven'},LIM=60,lastView='resumen';
 
@@ -312,6 +313,9 @@ function prep(p){
   p.nm=p.n||p.r||('Cliente '+p.c);
   p.k=norm([p.c,p.n,p.r,p.loc,p.sub].join(' '));
   p.tg=p.tg||[];p.cts=p.cts||[];p.pend=p.pend||[];
+  if(!p.ctrl&&p.ven&&p.cts.length){const m=p.cts[p.mi??0]||{};
+    if(!m.vc)p.ctrl='Contrato sin fecha de vencimiento';
+    else{const vc=pdt(m.vc),ve=pdt(p.ven);p.ctrl=Math.abs(vc-ve)/864e5<=60?'Coincide con Chess':(vc<T&&ve>=T?'Contrato vencido; negociación activa en Chess':'Fechas distintas')}}
 }
 const dLbl=p=>p.d==null?'Sin negociación':p.d<-1?`Venció hace ${-p.d} d`:p.d===-1?'Venció ayer':p.d===0?'Vence hoy':p.d===1?'Vence mañana':`Vence en ${p.d} d`;
 const pill=p=>`<span class="pill e-${p.e}">${esc(p.e==='vig'?'Vigente · '+fD(p.ven):dLbl(p))}</span>`;
@@ -506,8 +510,8 @@ function openDet(cod){
   const ini=pdt(p.ini),ven=pdt(p.ven);
   const el=ini&&ven&&ven>ini?Math.min(1,Math.max(0,(T-ini)/(ven-ini))):null;
   const ctrlNote={'Fechas distintas':`El contrato vence ${main?.vc?'el '+fD(main.vc):'en otra fecha'} y Chess el ${fD(p.ven)}: confirmar cuál rige.`,'Contrato vencido; negociación activa en Chess':`El contrato ya venció${main?.vc?' ('+fD(main.vc)+')':''} pero la negociación sigue activa en Chess.`,'Contrato sin fecha de vencimiento':'El contrato no tiene fecha de vencimiento: rige la fecha de Chess.'}[p.ctrl];
-  const m=p.m||[],mv=m.map(x=>x||0),last3=mv.slice(-3).reduce((a,b)=>a+b,0),prev3=mv.slice(-6,-3).reduce((a,b)=>a+b,0);
-  const tr=prev3>0?(last3/prev3-1):null,nm=mv.filter(x=>x>0).length;
+  const mv=(p.m||[]).map(x=>x||0).slice(0,NC||undefined),last3=mv.slice(-3).reduce((a,b)=>a+b,0),prev3=mv.slice(-6,-3).reduce((a,b)=>a+b,0);
+  const tr=prev3>0?(last3/prev3-1):null,nm=mv.filter(x=>x>0).length,sm=mv.reduce((a,b)=>a+b,0);
   const cat=[['Cerveza',p.bc,'--s1'],['UNG',p.bun,'--s2'],['Aguas',p.bag,'--s3'],['Otros',p.bot,'--s4']],ct=cat.reduce((a,x)=>a+(x[1]||0),0)||1;
   const others=cts.filter((c,i)=>i!==mi);
   $('sheet').innerHTML=`
@@ -531,7 +535,7 @@ function openDet(cod){
       ${p.bf!=null||p.ret?.length?`<div style="margin-top:12px">${kv([['Bultos fijos',p.bf!=null?nf1.format(p.bf):null]])}${p.ret?.length?`<p class="mut" style="margin:10px 0 4px;font-size:13px">% de retorno por grupo</p>${dchips(p.ret,10)}`:''}</div>`:''}
     </section>
     <section><h3>Volumen ${esc(PERY)}</h3>
-      <div class="big"><div><b>${fB(p.bu)}</b> <span>bultos</span></div><div><b style="font-size:24px">${nm?nf1.format((p.bu||0)/nm):'–'}</b> <span>promedio por mes con compra</span></div>${tr!=null&&TRL?`<div><b style="font-size:24px" class="${tr>=0?'up':'dn'}">${tr>=0?'▲':'▼'} ${nf0.format(Math.abs(tr*100))}%</b> <span>${esc(TRL)}</span></div>`:''}</div>
+      <div class="big"><div><b>${fB(p.bu)}</b> <span>bultos</span></div><div><b style="font-size:24px">${nm?nf1.format(sm/nm):'–'}</b> <span>promedio por mes con compra</span></div>${tr!=null&&TRL?`<div><b style="font-size:24px" class="${tr>=0?'up':'dn'}">${tr>=0?'▲':'▼'} ${nf0.format(Math.abs(tr*100))}%</b> <span>${esc(TRL)}</span></div>`:''}</div>
       <div class="stk" role="img" aria-label="Bultos por categoría">${cat.filter(x=>x[1]>0).map(x=>`<i style="width:${(x[1]/ct*100).toFixed(2)}%;background:var(${x[2]})"></i>`).join('')}</div>
       <div class="lg">${cat.map(x=>`<span><i style="background:var(${x[2]})"></i>${x[0]} <b>${fB(x[1])}</b> <span class="mut">${nf0.format((x[1]||0)/ct*100)}%</span></span>`).join('')}</div>
       <div class="ch" id="dChart"><svg id="dSvg" aria-label="Bultos por mes"></svg><span class="tip" id="dTip" hidden></span></div>
@@ -547,26 +551,27 @@ function openDet(cod){
 }
 function drawChart(p){
   const svg=$('dSvg'),tip=$('dTip');if(!svg)return;
-  const m=(p.m||[]).map(x=>x||0),lab=META.meses.map(s=>MES[+s.slice(5)-1]);
+  const m=(p.m||[]).map(x=>x||0),par=META.parcial&&META.parcial.mes===META.meses[META.meses.length-1]?META.parcial:null;
+  const lab=META.meses.map((s,i)=>MES[+s.slice(5)-1]+(par&&i===META.meses.length-1?'*':''));
   const draw=()=>{
     const W=svg.clientWidth||320,H=170,pl=4,pr=4,pt=22,pb=22,n=m.length,mx=Math.max(1,...m);
     const bw=(W-pl-pr)/n,g=Math.min(10,bw*.3);
     svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
     const y=v=>pt+(H-pt-pb)*(1-v/mx);
-    const avg=m.reduce((a,b)=>a+b,0)/(m.filter(x=>x>0).length||1);
+    const mc=par?m.slice(0,-1):m,avg=mc.reduce((a,b)=>a+b,0)/(mc.filter(x=>x>0).length||1);
     let s=`<line x1="${pl}" x2="${W-pr}" y1="${H-pb}" y2="${H-pb}" stroke="var(--line)"/>`;
     s+=`<line x1="${pl}" x2="${W-pr}" y1="${y(avg)}" y2="${y(avg)}" stroke="var(--mut)" stroke-dasharray="4 4"/>`;
     m.forEach((v,i)=>{const x=pl+i*bw+g/2,w=bw-g,h=Math.max(0,H-pb-y(v)),r=Math.min(4,w/2,h);
       s+=`<path d="M${x},${H-pb}V${H-pb-h+r}q0,-${r} ${r},-${r}h${w-2*r}q${r},0 ${r},${r}V${H-pb}Z" fill="var(--pr)"/>`;
       s+=`<text x="${x+w/2}" y="${H-6}" text-anchor="middle" font-size="12" fill="var(--mut)">${lab[i]}</text>`;
       s+=`<rect x="${pl+i*bw}" y="0" width="${bw}" height="${H}" fill="transparent" data-i="${i}"/>`;});
-    s+=`<text x="${pl}" y="13" font-size="12" fill="var(--mut)">Bultos por mes · línea punteada: promedio ${nf0.format(avg)}</text>`;
+    s+=`<text x="${pl}" y="13" font-size="12" fill="var(--mut)">Bultos por mes · punteada: promedio ${nf0.format(avg)}${par?' · * mes en curso':''}</text>`;
     svg.innerHTML=s;
   };
   draw();
   const ro=new ResizeObserver(draw);ro.observe(svg);
   const show=e=>{const r=e.target.closest('rect[data-i]');if(!r){tip.hidden=true;return}const i=+r.dataset.i,W=svg.clientWidth,bw=W/m.length;
-    tip.textContent=`${lab[i]} ${(META.meses[i]||'').slice(0,4)}: ${nf1.format(m[i])} bultos`;tip.style.left=Math.min(W-60,Math.max(60,(i+.5)*bw))+'px';tip.style.top='22px';tip.hidden=false};
+    tip.textContent=`${lab[i].replace('*','')} ${(META.meses[i]||'').slice(0,4)}${par&&i===m.length-1?' (hasta el '+par.hasta+')':''}: ${nf1.format(m[i])} bultos`;tip.style.left=Math.min(W-60,Math.max(60,(i+.5)*bw))+'px';tip.style.top='22px';tip.hidden=false};
   svg.onpointermove=show;svg.onpointerdown=show;svg.onpointerleave=()=>{tip.hidden=true};
 }
 function closeDet(){if(!$('det').hidden){$('det').hidden=true;document.body.style.overflow=''}}
