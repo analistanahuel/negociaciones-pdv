@@ -418,7 +418,8 @@ function construir_(T, fd, hoy) {
       fa: fecha_(col_(o, ['Fecha acuerdo']), fd), fap: txt_(col_(o, ['Precisión fecha'])),
       vc: fecha_(col_(o, ['Vence según contrato']), fd), vcp: txt_(col_(o, ['Precisión vencimiento'])),
       dur: txt_(col_(o, ['Duración'])), ftxt: txt_(col_(o, ['Fecha (texto del contrato)'])),
-      vtxt: txt_(col_(o, ['Vigencia (texto del contrato)'])), url: txt_(col_(o, ['Link']))
+      vtxt: txt_(col_(o, ['Vigencia (texto del contrato)'])), url: txt_(col_(o, ['Link'])),
+      nota: txt_(col_(o, ['Nota']))
     });
   });
   var P = {};

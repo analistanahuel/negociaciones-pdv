@@ -502,7 +502,20 @@ const dchips=(l,max)=>{const f=x=>`<span class="dc">${esc(x[0])}${x[1]!=null?` <
   return `<div class="dl">${l.slice(0,max).map(f).join('')}</div><details><summary>Ver los ${l.length} ítems</summary><div class="dl">${l.slice(max).map(f).join('')}</div></details>`};
 function ctCard(c,main){
   const vfx=c.vc?fD(c.vc)+(c.vcp&&c.vcp!=='Exacta'?` (${c.vcp.toLowerCase()})`:''):(c.vtxt||null);
-  return `<div class="ct"><h4>${esc(c.tipo||'Contrato')}${main?'':' <span class="mut">· otro documento</span>'}</h4>${kv([['Lo que se le pide al PDV',c.mot],['Compromiso del cliente',c.cp],['Lo que da Vifood',c.vif],['Compromiso UNG',c.ung],['Fecha del acuerdo',c.fa?fD(c.fa)+(c.fap&&c.fap!=='Exacta'?` (${c.fap.toLowerCase()})`:''):c.ftxt],['Vence según el documento',vfx],['Duración',c.dur],['Carpeta del Drive',c.car]])}${c.url?`<a class="open" href="${esc(c.url)}" target="_blank" rel="noopener">Abrir contrato en Drive ↗</a>`:''}</div>`;
+  return `<div class="ct"><h4>${esc(c.tipo||'Contrato')}${main?'':' <span class="mut">· otro documento</span>'}</h4>${kv([['Lo que se le pide al PDV',c.mot],['Compromiso del cliente',c.cp],['Lo que da Vifood',c.vif],['Compromiso UNG',c.ung],['Fecha del acuerdo',c.fa?fD(c.fa)+(c.fap&&c.fap!=='Exacta'?` (${c.fap.toLowerCase()})`:''):c.ftxt],['Vence según el documento',vfx],['Duración',c.dur],['Nota',c.nota],['Carpeta del Drive',c.car]])}${c.url?`<a class="open" href="${esc(c.url)}" target="_blank" rel="noopener">Abrir contrato en Drive ↗</a>`:''}</div>`;
+}
+const VAGO=/no detalla|no figura|no consta|sin detalle|no se lee|no especifica|no indica|no aclara|no surge|ilegible|lectura dudosa|en blanco|solo (lista|cambia|agrega|detalla|fija)/i;
+const vago=t=>!t||VAGO.test(t);
+function pide(cts,main){
+  if(!main)return `<p class="mut" style="margin:0">No hay contrato leído en el Drive para este cliente. La negociación figura solo en Chess.</p>`;
+  const ord=[main,...cts.filter(c=>c!==main).sort((a,b)=>String(b.fa||'').localeCompare(String(a.fa||'')))];
+  const m=ord.find(c=>!vago(c.mot)),k=ord.find(c=>!vago(c.cp));
+  const de=c=>c&&c!==main?`<p class="mut" style="margin:4px 0 0;font-size:13px">Tomado de: ${esc(c.tipo||'otro documento')}${c.fa?' ('+fD(c.fa)+')':''}.</p>`:'';
+  if(!m&&!k)return `<p class="ask">${esc(main.tipo||'Contrato')}</p><div class="note">Ningún documento del Drive detalla qué se comprometió el PDV; solo dicen lo que da Vifood${main.vif?': '+esc(main.vif.length>220?main.vif.slice(0,220).replace(/\s\S*$/,'')+'…':main.vif):'.'}</div>`;
+  let h=m?`<p class="ask">${esc(m.mot)}</p>${de(m)}`:`<p class="ask">${esc(main.tipo||'Contrato')}</p>`;
+  if(k&&k.cp!==(m&&m.mot))h+=`<p style="margin:6px 0 0">${esc(k.cp)}</p>${k!==m?de(k):''}`;
+  else if(!k)h+=`<p class="mut" style="margin:6px 0 0">El documento no detalla el compromiso del cliente más allá del título.</p>`;
+  return h;
 }
 function openDet(cod){
   const p=BY[cod];if(!p||!base().includes(p)){location.hash=lastView;return}
@@ -528,7 +541,7 @@ function openDet(cod){
     </div>
     ${ctrlNote?`<div class="note">${esc(ctrlNote)}</div>`:''}
     ${p.asig?`<div class="note">${esc(p.asig)} a ${esc(vName(p.vdr))}${p.loc?' ('+esc(p.loc)+')':''}.</div>`:''}
-    <section><h3>Qué se le pide al PDV</h3>${main?`<p class="ask">${esc(main.mot||main.tipo||'Sin detalle')}</p>${main.cp?`<p style="margin:0">${esc(main.cp)}</p>`:''}`:`<p class="mut" style="margin:0">No hay contrato leído en el Drive para este cliente. La negociación figura solo en Chess.</p>`}
+    <section><h3>Qué se le pide al PDV</h3>${pide(cts,main)}
       ${p.pend.map(x=>`<div class="note cr"><b>Pendiente (${esc(x.mes||'')}): ${esc(x.est)}.</b> ${esc(x.com||'')}${x.url?` <a href="${esc(x.url)}" target="_blank" rel="noopener">Abrir carpeta ↗</a>`:''}</div>`).join('')}
     </section>
     <section><h3>Descuentos en factura (Chess)</h3>${p.dsc?.length?dchips(p.dsc,14):'<p class="mut" style="margin:0">Sin grupos o SKU con descuento cargados.</p>'}
