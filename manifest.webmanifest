@@ -1,0 +1,17 @@
+{
+  "name": "Negociaciones PDV",
+  "short_name": "Negociaciones",
+  "description": "Negociaciones de cada punto de venta para promotores, supervisores y jefe de ventas.",
+  "lang": "es-AR",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b4f8a",
+  "theme_color": "#0b4f8a",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
