@@ -262,6 +262,14 @@ details summary{cursor:pointer;color:var(--pr);min-height:36px;display:flex;alig
 .ch{position:relative;margin-top:14px}
 .ch svg{display:block;width:100%;height:170px}
 .ch .tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:4px 8px;border-radius:6px;white-space:nowrap;transform:translate(-50%,-110%)}
+.bsc{margin-top:12px}
+.bsc>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
+.bsc small{display:block;color:var(--mut);font-size:13px;margin-top:2px}
+.scm{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.scm div{border:1px solid var(--line);border-radius:8px;padding:4px 2px;text-align:center}
+.scm span{display:block;font-size:12px;color:var(--mut)}
+.scm b{font-weight:600}
+.scm .z b{color:var(--mut);font-weight:400}
 .money{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
 .money div{display:grid}.money span{font-size:13px;color:var(--mut)}.money b{font-weight:600}
 .ct{border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
@@ -517,6 +525,31 @@ function pide(cts,main){
   else if(!k)h+=`<p class="mut" style="margin:6px 0 0">El documento no detalla el compromiso del cliente más allá del título.</p>`;
   return h;
 }
+function bscSec(p){
+  const L=p.bsc||[],sc=p.sc||[],mv=META.meses||[];
+  const ml=m=>m?MES[+m.slice(5)-1]+' '+m.slice(0,4):'';
+  const hayPag=META.sc&&sc.some(x=>x);
+  if(!L.length&&p.bf==null&&!p.ret?.length&&!hayPag)return '';
+  const mb=ml(META.mesBul);
+  let h=`<section><h3>Bultos sin cargo</h3>`;
+  if(L.length){
+    const tF=sum(L,'f'),tR=sum(L,'bv'),tT=sum(L,'t');
+    h+=`<p class="mut" style="margin:0 0 8px;font-size:13px">Liquidación de Chess${mb?' sobre la venta de '+esc(mb):''}.</p>
+    <div class="big"><div><b>${fB(tT)}</b> <span>bultos a pagar</span></div>${tF?`<div><b style="font-size:24px">${fB(tF)}</b> <span>fijos</span></div>`:''}${L.some(x=>x.p)?`<div><b style="font-size:24px">${fB(tR)}</b> <span>de retorno</span></div>`:''}</div>
+    <div class="bsc">${L.map(x=>`<div><span><b>${esc(x.g)}</b><small>${[x.f?'Fijos '+fB(x.f):'',x.p?`Retorno ${nf1.format(x.p)}% de ${fB(x.v)} bultos vendidos = ${fB(x.bv)}`:(x.v!=null?`Vendió ${fB(x.v)} bultos`:'')].filter(Boolean).join(' · ')}</small></span><b>${fB(x.t)}</b></div>`).join('')}</div>`;
+  }else if(p.bf!=null||p.ret?.length){
+    h+=`${kv([['Bultos fijos',p.bf!=null?nf1.format(p.bf):null]])}${p.ret?.length?`<p class="mut" style="margin:10px 0 4px;font-size:13px">% de retorno por grupo</p>${dchips(p.ret,10)}`:''}`;
+  }
+  if(META.sc){
+    const par=META.parcial&&META.parcial.mes===mv[mv.length-1];
+    const tot=sc.reduce((t,x)=>t+(x||0),0),con=sc.filter(x=>x).length;
+    h+=`<p class="mut" style="margin:16px 0 4px;font-size:13px">Sin cargo entregado por mes (venta con 100% de bonificación)</p>`;
+    h+=hayPag?`<div class="scm">${mv.map((m,i)=>`<div class="${sc[i]?'':'z'}"><span>${MES[+m.slice(5)-1]}${par&&i===mv.length-1?'*':''}</span><b>${sc[i]?fB(sc[i]):'–'}</b></div>`).join('')}</div>
+      <p class="mut" style="margin:6px 0 0;font-size:13px">${fB(tot)} bultos en ${con} ${con===1?'mes':'meses'}${par?' · *mes en curso, hasta el '+esc(META.parcial.hasta):''}.</p>`
+      :`<p class="mut" style="margin:0">No recibió sin cargo en el período.</p>`;
+  }
+  return h+`</section>`;
+}
 function openDet(cod){
   const p=BY[cod];if(!p||!base().includes(p)){location.hash=lastView;return}
   const cts=p.cts,mi=p.mi??0,main=cts[mi];
@@ -545,8 +578,8 @@ function openDet(cod){
       ${p.pend.map(x=>`<div class="note cr"><b>Pendiente (${esc(x.mes||'')}): ${esc(x.est)}.</b> ${esc(x.com||'')}${x.url?` <a href="${esc(x.url)}" target="_blank" rel="noopener">Abrir carpeta ↗</a>`:''}</div>`).join('')}
     </section>
     <section><h3>Descuentos en factura (Chess)</h3>${p.dsc?.length?dchips(p.dsc,14):'<p class="mut" style="margin:0">Sin grupos o SKU con descuento cargados.</p>'}
-      ${p.bf!=null||p.ret?.length?`<div style="margin-top:12px">${kv([['Bultos fijos',p.bf!=null?nf1.format(p.bf):null]])}${p.ret?.length?`<p class="mut" style="margin:10px 0 4px;font-size:13px">% de retorno por grupo</p>${dchips(p.ret,10)}`:''}</div>`:''}
     </section>
+    ${bscSec(p)}
     <section><h3>Volumen ${esc(PERY)}</h3>
       <div class="big"><div><b>${fB(p.bu)}</b> <span>bultos</span></div><div><b style="font-size:24px">${nm?nf1.format(sm/nm):'–'}</b> <span>promedio por mes con compra</span></div>${tr!=null&&TRL?`<div><b style="font-size:24px" class="${tr>=0?'up':'dn'}">${tr>=0?'▲':'▼'} ${nf0.format(Math.abs(tr*100))}%</b> <span>${esc(TRL)}</span></div>`:''}</div>
       <div class="stk" role="img" aria-label="Bultos por categoría">${cat.filter(x=>x[1]>0).map(x=>`<i style="width:${(x[1]/ct*100).toFixed(2)}%;background:var(${x[2]})"></i>`).join('')}</div>

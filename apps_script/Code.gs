@@ -7,6 +7,7 @@
  *   1. Pegá las bases en sus pestañas, tal cual salen de tu Mapeo General:
  *        NEGOCIACIONES, BULTOS, PADRON  -> como están
  *        VENTA                          -> la tabla dinámica de la venta (ver pestaña LEEME)
+ *        SIN CARGO                      -> la misma tabla dinámica de la venta, filtrada por Bonific = 1 (100%)
  *   2. Menú "Negociaciones PDV" > "Actualizar datos de la app".
  *   La app toma los datos nuevos la próxima vez que cada uno la abre.
  *
@@ -18,7 +19,7 @@
  */
 
 var HOJAS = {
-  NEG: 'NEGOCIACIONES', BUL: 'BULTOS', PAD: 'PADRON', VEN: 'VENTA',
+  NEG: 'NEGOCIACIONES', BUL: 'BULTOS', PAD: 'PADRON', VEN: 'VENTA', SC: 'SIN CARGO',
   CON: 'CONTRATOS', PEN: 'PENDIENTES', POLO: 'POLO', MESAS: 'MESAS', REA: 'REASIGNAR',
   USR: 'USUARIOS', CFG: 'CONFIG', APP: 'APP'
 };
@@ -127,7 +128,7 @@ function leerTabla_(nombre, opcional) {
 function procesar_() {
   var T = {
     NEG: leerTabla_(HOJAS.NEG), BUL: leerTabla_(HOJAS.BUL, true), PAD: leerTabla_(HOJAS.PAD, true),
-    VEN: leerTabla_(HOJAS.VEN, true), CON: leerTabla_(HOJAS.CON, true), PEN: leerTabla_(HOJAS.PEN, true),
+    VEN: leerTabla_(HOJAS.VEN, true), SC: leerTabla_(HOJAS.SC, true), CON: leerTabla_(HOJAS.CON, true), PEN: leerTabla_(HOJAS.PEN, true),
     POLO: leerTabla_(HOJAS.POLO, true), MESAS: leerTabla_(HOJAS.MESAS, true), REA: leerTabla_(HOJAS.REA, true),
     USR: leerTabla_(HOJAS.USR), CFG: leerTabla_(HOJAS.CFG, true)
   };
@@ -405,6 +406,20 @@ function construir_(T, fd, hoy) {
   });
   if (!M.length) avisos.push('La pestaña VENTA está vacía o no tiene la columna Periodos.');
 
+  // ---- sin cargo entregado: venta con 100% de bonificación (pestaña SIN CARGO, opcional) ----
+  var SC = {}, hayScTab = (T.SC || []).length > 0, lc = null, lp = null;
+  (T.SC || []).forEach(function (o) {
+    var cRaw = col_(o, ['Cod. Cliente', 'Cod cliente', 'Cliente']), pRaw = col_(o, ['Periodos', 'Período', 'Mes']);
+    if (/total/i.test(String(cRaw || '')) || /total/i.test(String(pRaw || ''))) return;
+    var c = cRaw == null ? lc : num_(cRaw), per = pRaw == null ? lp : periodo_(pRaw, fd);
+    lc = c; lp = per;
+    if (c == null || !per || !(per.mes in Mi)) return;
+    var b = num_(col_(o, ['Cantidades Totales', 'Bultos'])) || 0;
+    if (!b) return;
+    var a = SC[c] || (SC[c] = M.map(function () { return null; }));
+    a[Mi[per.mes]] = (a[Mi[per.mes]] || 0) + b;
+  });
+
   // ---- contratos y pendientes ----
   var C = {};
   T.CON.forEach(function (o) {
@@ -469,6 +484,11 @@ function construir_(T, fd, hoy) {
       dsc: pctLista_(neg, ['Descripción'], ['Bonif. parc. cond. (%)']),
       bf: bul ? bul.reduce(function (t, o) { return t + (num_(col_(o, ['Bultos Fijos'])) || 0); }, 0) : null,
       ret: bul ? pctLista_(bul, ['Descripción'], ['Variables(%)']) : [],
+      bsc: bul ? bul.map(function (o) {
+        return { g: txt_(col_(o, ['Descripción'])), f: num_(col_(o, ['Bultos Fijos'])) || 0, p: num_(col_(o, ['Variables(%)'])) || 0,
+          v: num_(col_(o, ['Bultos Venta'])), bv: num_(col_(o, ['Bultos Variables'])), t: num_(col_(o, ['Total Bultos SC'])) };
+      }).filter(function (x) { return x.g && (x.f || x.p || x.t); }) : [],
+      sc: SC[c] ? SC[c].map(function (x) { return x == null ? null : Math.round(x * 10) / 10; }) : [],
       nct: cts.length, mi: cts.length ? mi : null,
       cts: cts.map(function (x) { var y = {}; for (var k in x) if (k !== 'principal' && x[k] != null) y[k] = x[k]; return y; }),
       pend: P[c] || [],
@@ -516,8 +536,12 @@ function construir_(T, fd, hoy) {
 
   var cfg = {};
   T.CFG.forEach(function (o) { var k = norm_(col_(o, ['Clave'])); if (k) cfg[k] = col_(o, ['Valor']); });
+  // BULTOS es la liquidación sobre la venta del último mes cerrado (se puede fijar en CONFIG con la clave "Mes bultos")
+  var mb = cfg['mes bultos'] != null && cfg['mes bultos'] !== '' ? periodo_(cfg['mes bultos'], fd) : null;
+  var mesBul = mb ? mb.mes : (M.length ? (parcial ? M[M.length - 2] : M[M.length - 1]) || null : null);
   return {
-    meta: { meses: M, parcial: parcial, fuente: txt_(cfg['fuente']), nota: txt_(cfg['nota de cobertura']), actualizado: hoy },
+    meta: { meses: M, parcial: parcial, fuente: txt_(cfg['fuente']), nota: txt_(cfg['nota de cobertura']), actualizado: hoy,
+      mesBul: mesBul, sc: hayScTab },
     pdv: pdv, avisos: avisos
   };
 }
