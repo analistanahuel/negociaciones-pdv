@@ -507,13 +507,13 @@ function construir_(T, fd, hoy) {
   usuarios_(T.USR).forEach(function (u) { if (u.rol === 'prom') proms[u.vdr] = 1; });
   var porLoc = {}, mesaProm = {};
   pdv.forEach(function (p) {
-    if (p.mesa === 'Temporada' || p.vdr === 998 || !proms[p.vdr]) return;
+    if (p.mesa === 'Temporada' || p.vdr === 998 || !proms[p.vdr] || !p.loc) return;
     porLoc[p.loc] = porLoc[p.loc] || {}; porLoc[p.loc][p.vdr] = (porLoc[p.loc][p.vdr] || 0) + 1;
     mesaProm[p.vdr] = mesaProm[p.vdr] || {}; mesaProm[p.vdr][p.mesa] = (mesaProm[p.vdr][p.mesa] || 0) + 1;
   });
   pdv.forEach(function (p) {
     if (!(p.mesa === 'Temporada' || p.vdr === 998)) return;
-    var cand = porLoc[p.loc];
+    var cand = p.loc ? porLoc[p.loc] : null;
     if (!cand) { avisos.push('Cliente ' + p.c + ' de temporada sin promotor en ' + (p.loc || 'su localidad') + ': cargalo en REASIGNAR.'); return; }
     var de = 'VDR ' + p.vdr + ' · ' + (p.mesa || 'sin mesa');
     p.vdr = Number(masFrecuente_(cand)); p.mesa = masFrecuente_(mesaProm[p.vdr]); p.sup = SUP_DE_MESA[p.mesa] || p.sup;
