@@ -146,6 +146,7 @@ main{padding-block:20px 48px}
   <div class="cols">
     <div class="blk" id="rMesaBlk" style="grid-column:1/-1" hidden><div class="bh"><h3>Por mesa</h3><span class="mut perB">bultos</span></div><div id="rMesa"></div></div>
     <div class="blk"><div class="bh"><h3>Próximos a vencer</h3><a href="#vencimientos">Ver todos</a></div><div id="rNext"></div></div>
+    <div class="blk" id="rScBlk" hidden><div class="bh"><h3>Sin cargo por entregar</h3><span class="mut" id="rScSub"></span></div><div id="rSc"></div></div>
     <div class="blk"><div class="bh"><h3>Por canal</h3><span class="mut perB">bultos</span></div><div id="rCanal"></div></div>
     <div class="blk"><div class="bh"><h3>Principales por volumen</h3><span class="mut perB">bultos</span></div><div id="rTop"></div></div>
     <div>
@@ -259,6 +260,11 @@ details summary{cursor:pointer;color:var(--pr);min-height:36px;display:flex;alig
 .ch svg{display:block;width:100%;height:170px}
 .ch .tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:4px 8px;border-radius:6px;white-space:nowrap;transform:translate(-50%,-110%)}
 .bsc{margin-top:12px}
+.scp{margin-top:12px}
+.scp .bar{display:block;height:10px}
+.scp p{display:flex;justify-content:space-between;gap:10px;margin:6px 0 0;font-size:15px}
+.scp .q{color:var(--am)}.scp .ok{color:var(--mut)}
+.scp small{display:block;margin-top:4px;font-size:13px}
 .bsc>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
 .bsc small{display:block;color:var(--mut);font-size:13px;margin-top:2px}
 .scm{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
@@ -449,6 +455,12 @@ function rResumen(){
   $('rKpi').onclick=e=>{const b=e.target.closest('button');if(b)goFilter(K[+b.dataset.k][2])};
   const nx=B.filter(p=>p.e==='venc'||p.e==='v30'||p.e==='v90').sort((a,b)=>a.d-b.d).slice(0,6);
   $('rNext').innerHTML=nx.length?nx.map(p=>row(p,true)).join(''):'<p class="empty">Ningún PDV vence en los próximos 90 días.</p>';
+  // sin cargo pendiente del mes
+  const sp=B.map(p=>({p,z:scPend(p)})).filter(x=>x.z&&x.z.q>0).sort((a,b)=>b.z.q-a.z.q);
+  $('rScBlk').hidden=!B.some(p=>scPend(p));
+  if(!$('rScBlk').hidden){const i=scIdx(),mq=Math.max(1,sp[0]?.z.q||1);
+    $('rScSub').textContent=`${fB(sp.reduce((t,x)=>t+x.z.q,0))} bultos · ${sp.length} PDV`+(i>=0?' · '+scMesLbl(i):'');
+    $('rSc').innerHTML=sp.slice(0,8).map(x=>`<button class="hr" type="button" data-c="${x.p.c}"><b>${esc(x.p.nm)}</b><em>${fB(x.z.q)}</em><small>#${x.p.c} · a pagar ${fB(x.z.t)} · entregado ${fB(x.z.e)}${!isProm()&&x.p.vdr!=null?' · '+esc(vName(x.p.vdr)):''}</small><span class="bar"><i style="width:${(x.z.q/mq*100).toFixed(1)}%"></i></span></button>`).join('')||'<p class="empty">Ya se entregó todo el sin cargo del mes.</p>'}
   // canal
   const cmap={};B.forEach(p=>{const k=p.can||'Sin canal';(cmap[k]=cmap[k]||[]).push(p)});
   const cl=Object.entries(cmap).map(([k,a])=>({k,a,bu:sum(a,'bu')})).sort((x,y)=>y.bu-x.bu);
@@ -521,6 +533,9 @@ function pide(cts,main){
   else if(!k)h+=`<p class="mut" style="margin:6px 0 0">El documento no detalla el compromiso del cliente más allá del título.</p>`;
   return h;
 }
+function scIdx(){const mv=META.meses||[],mb=META.mesBul;if(!mb)return -1;const y=+mb.slice(0,4),m=+mb.slice(5);return mv.indexOf(m===12?`${y+1}-01`:`${y}-${String(m+1).padStart(2,'0')}`)}
+function scPend(p){const t=sum(p.bsc||[],'t');if(!t||!META.sc)return null;const i=scIdx();const e=i>=0?((p.sc||[])[i]||0):0;return{t,e,q:Math.max(0,Math.round((t-e)*10)/10),i}}
+function scMesLbl(i){const mv=META.meses||[],m=mv[i];if(!m)return '';const par=META.parcial&&META.parcial.mes===m;return MES[+m.slice(5)-1]+(par?' (hasta el '+META.parcial.hasta+')':'')}
 function bscSec(p){
   const L=p.bsc||[],sc=p.sc||[],mv=META.meses||[];
   const ml=m=>m?MES[+m.slice(5)-1]+' '+m.slice(0,4):'';
@@ -532,6 +547,8 @@ function bscSec(p){
     const tF=sum(L,'f'),tR=sum(L,'bv'),tT=sum(L,'t');
     h+=`<p class="mut" style="margin:0 0 8px;font-size:13px">Liquidación de Chess${mb?' sobre la venta de '+esc(mb):''}.</p>
     <div class="big"><div><b>${fB(tT)}</b> <span>bultos a pagar</span></div>${tF?`<div><b style="font-size:24px">${fB(tF)}</b> <span>fijos</span></div>`:''}${L.some(x=>x.p)?`<div><b style="font-size:24px">${fB(tR)}</b> <span>de retorno</span></div>`:''}</div>
+    ${(()=>{const z=scPend(p);if(!z)return '';const pc=Math.min(100,z.e/z.t*100);const ml=z.i>=0?scMesLbl(z.i):'este mes';
+      return `<div class="scp"><span class="bar"><i style="width:${pc.toFixed(1)}%"></i></span><p><span>Entregado en ${esc(ml)}: <b>${fB(z.e)}</b></span><span class="${z.q?'q':'ok'}">${z.q?'Quedan <b>'+fB(z.q)+'</b>':'Completo'}</span></p>${z.e>z.t?`<small class="mut">Se entregaron más que lo liquidado: el sin cargo del mes incluye otros acuerdos o promociones.</small>`:''}</div>`})()}
     <div class="bsc">${L.map(x=>`<div><span><b>${esc(x.g)}</b><small>${[x.f?'Fijos '+fB(x.f):'',x.p?`Retorno ${nf1.format(x.p)}% de ${fB(x.v)} bultos vendidos = ${fB(x.bv)}`:(x.v!=null?`Vendió ${fB(x.v)} bultos`:'')].filter(Boolean).join(' · ')}</small></span><b>${fB(x.t)}</b></div>`).join('')}</div>`;
   }else if(p.bf!=null||p.ret?.length){
     h+=`${kv([['Bultos fijos',p.bf!=null?nf1.format(p.bf):null]])}${p.ret?.length?`<p class="mut" style="margin:10px 0 4px;font-size:13px">% de retorno por grupo</p>${dchips(p.ret,10)}`:''}`;
