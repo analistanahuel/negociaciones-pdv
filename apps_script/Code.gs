@@ -407,7 +407,7 @@ function construir_(T, fd, hoy) {
   if (!M.length) avisos.push('La pestaña VENTA está vacía o no tiene la columna Periodos.');
 
   // ---- sin cargo entregado: venta con 100% de bonificación (pestaña SIN CARGO, opcional) ----
-  var SC = {}, hayScTab = (T.SC || []).length > 0, lc = null, lp = null;
+  var SC = {}, SCC = {}, hayScTab = (T.SC || []).length > 0, lc = null, lp = null;
   (T.SC || []).forEach(function (o) {
     var cRaw = col_(o, ['Cod. Cliente', 'Cod cliente', 'Cliente']), pRaw = col_(o, ['Periodos', 'Período', 'Mes']);
     if (/total/i.test(String(cRaw || '')) || /total/i.test(String(pRaw || ''))) return;
@@ -418,6 +418,12 @@ function construir_(T, fd, hoy) {
     if (!b) return;
     var a = SC[c] || (SC[c] = M.map(function () { return null; }));
     a[Mi[per.mes]] = (a[Mi[per.mes]] || 0) + b;
+    var un = col_(o, ['Unidad de Negocio']);
+    if (un != null && un !== '') {  // si la tabla trae la unidad de negocio, también por categoría
+      var cc = SCC[c] || (SCC[c] = {}), k = categoria_(un);
+      var ac = cc[k] || (cc[k] = M.map(function () { return null; }));
+      ac[Mi[per.mes]] = (ac[Mi[per.mes]] || 0) + b;
+    }
   });
 
   // ---- contratos y pendientes ----
@@ -489,6 +495,7 @@ function construir_(T, fd, hoy) {
           v: num_(col_(o, ['Bultos Venta'])), bv: num_(col_(o, ['Bultos Variables'])), t: num_(col_(o, ['Total Bultos SC'])) };
       }).filter(function (x) { return x.g && (x.f || x.p || x.t); }) : [],
       sc: SC[c] ? SC[c].map(function (x) { return x == null ? null : Math.round(x * 10) / 10; }) : [],
+      scc: SCC[c] ? (function (o) { var r = {}; for (var k in o) r[k] = o[k].map(function (x) { return x == null ? null : Math.round(x * 10) / 10; }); return r; })(SCC[c]) : null,
       nct: cts.length, mi: cts.length ? mi : null,
       cts: cts.map(function (x) { var y = {}; for (var k in x) if (k !== 'principal' && x[k] != null) y[k] = x[k]; return y; }),
       pend: P[c] || [],
