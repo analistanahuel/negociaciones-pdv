@@ -664,7 +664,9 @@ function secreto_() {
 }
 
 function firmar_(obj) {
-  var body = Utilities.base64EncodeWebSafe(JSON.stringify(obj));
+  // solo ASCII en el token (\u00ed en vez de í): así "Río 3" vuelve igual, sin depender del juego de caracteres
+  var json = JSON.stringify(obj).replace(/[\u0080-\uffff]/g, function (c) { return '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4); });
+  var body = Utilities.base64EncodeWebSafe(json);
   return body + '.' + Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(body, secreto_()));
 }
 
@@ -673,7 +675,7 @@ function verificar_(token) {
   var parts = String(token).split('.');
   if (Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(parts[0], secreto_())) !== parts[1]) return null;
   try {
-    var obj = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString());
+    var obj = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString('UTF-8'));
     return obj && obj.e > Date.now() ? obj : null;
   } catch (e) { return null; }
 }
