@@ -202,7 +202,7 @@ main{padding-block:20px 48px}
     </select></label>
     <label for="fCan">Canal<select id="fCan"><option value="">Todos</option></select></label>
     <label for="fTag">Tipo de acuerdo<select id="fTag"><option value="">Todos</option></select></label>
-    <label for="fNeg">Negociación en Chess<select id="fNeg"><option value="">Todas</option><option>Bultos fijos</option><option>Bultos variables</option><option value="solo">Solo descuento en factura</option></select></label>
+    <label for="fNeg">Negociación en Chess<select id="fNeg"><option value="">Todas</option><option>Bultos variables</option><option value="solo">Solo descuento en factura</option></select></label>
     <label for="fSort">Ordenar por<select id="fSort">
       <option value="ven">Vence primero</option><option value="bu">Más volumen</option><option value="pd">Mayor % de descuento</option><option value="az">Nombre A–Z</option>
     </select></label>
@@ -261,6 +261,7 @@ details summary{cursor:pointer;color:var(--pr);min-height:36px;display:flex;alig
 .ch svg{display:block;width:100%;height:170px}
 .ch .tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:4px 8px;border-radius:6px;white-space:nowrap;transform:translate(-50%,-110%)}
 .ntp{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:6px}
+.ntp.n2{grid-template-columns:repeat(2,minmax(0,1fr))}
 .ntp div{border-radius:10px;padding:8px 10px;border:1px solid var(--line)}
 .ntp span{display:block;font-size:13px;color:var(--mut)}
 .ntp b{font-size:16px}
@@ -329,6 +330,7 @@ function period(){
   document.querySelectorAll('.perB').forEach(e=>e.textContent='bultos '+PERY);
   $('asof').textContent=`Hoy ${T.toLocaleDateString('es-AR')}`+(META.actualizado?` · datos al ${fD(META.actualizado)}`:'')+(PERY?` · venta ${PERY}`:'')+(par?` (${f(par.mes)} hasta el ${par.hasta})`:'');
 }
+const FIJOS=false; // por ahora no se muestran los bultos fijos ni lo entregado / pendiente de sin cargo
 let ALL=[],BY={},S={perfil:null,mesa:'',vdr:'',q:'',est:'',can:'',tag:'',neg:'',polo:false,sinct:false,sort:'ven'},LIM=60,lastView='resumen';
 
 function prep(p){
@@ -338,7 +340,7 @@ function prep(p){
   p.k=norm([p.c,p.n,p.r,p.loc,p.sub].join(' '));
   p.tg=p.tg||[];p.cts=p.cts||[];p.pend=p.pend||[];
   p.fij=(p.bsc||[]).filter(x=>x.f>0);p.var=p.bvar?.length?p.bvar:(p.ret?.length?p.ret:(p.bsc||[]).filter(x=>x.p>0).map(x=>[x.g,x.p]));
-  p.nt=[p.dsc?.length?'Descuento en factura':null,(p.fij.length||p.bf>0)?'Bultos fijos':null,p.var.length?'Bultos variables':null].filter(Boolean);
+  p.nt=[p.dsc?.length?'Descuento en factura':null,FIJOS&&(p.fij.length||p.bf>0)?'Bultos fijos':null,p.var.length?'Bultos variables':null].filter(Boolean);
   if(!p.ctrl&&p.ven&&p.cts.length){const m=p.cts[p.mi??0]||{};
     if(!m.vc)p.ctrl='Contrato sin fecha de vencimiento';
     else{const vc=pdt(m.vc),ve=pdt(p.ven);p.ctrl=Math.abs(vc-ve)/864e5<=60?'Coincide con Chess':(vc<T&&ve>=T?'Contrato vencido; negociación activa en Chess':'Fechas distintas')}}
@@ -473,7 +475,7 @@ function rResumen(){
   $('rNext').innerHTML=nx.length?nx.map(p=>row(p,true)).join(''):'<p class="empty">Ningún PDV vence en los próximos 90 días.</p>';
   // sin cargo pendiente del mes
   const sp=B.map(p=>({p,z:scPend(p)})).filter(x=>x.z&&x.z.q>0).sort((a,b)=>b.z.q-a.z.q);
-  $('rScBlk').hidden=!B.some(p=>scPend(p));
+  $('rScBlk').hidden=!FIJOS||!B.some(p=>scPend(p));
   if(!$('rScBlk').hidden){const i=scIdx(),mq=Math.max(1,sp[0]?.z.q||1);
     $('rScSub').textContent=`${fB(sp.reduce((t,x)=>t+x.z.q,0))} bultos · ${sp.length} PDV`+(i>=0?' · '+scMesLbl(i):'');
     $('rSc').innerHTML=sp.slice(0,8).map(x=>`<button class="hr" type="button" data-c="${x.p.c}"><b>${esc(x.p.nm)}</b><em>${fB(x.z.q)}</em><small>#${x.p.c} · ${x.z.cats?x.z.cats.filter(c=>c.q).map(c=>'quedan '+fB(c.q)+' '+CATN[c.k].toLowerCase()).join(' · '):'a pagar '+fB(x.z.t)+' · entregado '+fB(x.z.e)}${!isProm()&&x.p.vdr!=null?' · '+esc(vName(x.p.vdr)):''}</small><span class="bar"><i style="width:${(x.z.q/mq*100).toFixed(1)}%"></i></span></button>`).join('')||'<p class="empty">Ya se entregó todo el sin cargo del mes.</p>'}
@@ -564,7 +566,15 @@ function scPend(p){const L=p.bsc||[],t=sum(L,'t');if(!t||!META.sc)return null;co
     q=r1(cats.reduce((a,c)=>a+c.q,0))}
   return{t,e,q,i,cats}}
 function scMesLbl(i){const mv=META.meses||[],m=mv[i];if(!m)return '';const par=META.parcial&&META.parcial.mes===m;return MES[+m.slice(5)-1]+(par?' (hasta el '+META.parcial.hasta+')':'')}
+function retSec(p){
+  const L=(p.bsc||[]).filter(x=>x.p>0);if(!L.length)return '';
+  const mb=META.mesBul?MES[+META.mesBul.slice(5)-1]+' '+META.mesBul.slice(0,4):'';
+  return `<section><h3>Bultos de retorno</h3><p class="mut" style="margin:0 0 8px;font-size:13px">Liquidación de Chess${mb?' sobre la venta de '+esc(mb):''}.</p>
+    <div class="big"><div><b>${fB(sum(L,'bv'))}</b> <span>bultos de retorno</span></div></div>
+    <div class="bsc">${L.map(x=>`<div><span><b>${esc(x.g)}</b><small>Retorno ${nf1.format(x.p)}% de ${fB(x.v)} bultos vendidos</small></span><b>${fB(x.bv)}</b></div>`).join('')}</div></section>`;
+}
 function bscSec(p){
+  if(!FIJOS)return retSec(p);
   const L=p.bsc||[],sc=p.sc||[],mv=META.meses||[];
   const ml=m=>m?MES[+m.slice(5)-1]+' '+m.slice(0,4):'';
   const hayPag=META.sc&&sc.some(x=>x);
@@ -619,9 +629,9 @@ function openDet(cod){
       ${p.pend.map(x=>`<div class="note cr"><b>Pendiente (${esc(x.mes||'')}): ${esc(x.est)}.</b> ${esc(x.com||'')}${x.url?` <a href="${esc(x.url)}" target="_blank" rel="noopener">Abrir carpeta ↗</a>`:''}</div>`).join('')}
     </section>
     <section><h3>Qué incluye la negociación (Chess)</h3>
-      <div class="ntp">${[['Descuento en factura',p.dsc?.length?p.dsc.length+(p.dsc.length===1?' grupo':' grupos'):null],['Bultos fijos',p.fij.length?fB(sum(p.fij,'f'))+' bultos':(p.bf>0?fB(p.bf)+' bultos':null)],['Bultos variables',p.var.length?p.var.length+(p.var.length===1?' grupo':' grupos'):null]].map(([t,v])=>`<div class="${v?'si':'no'}"><span>${t}</span><b>${v||'No tiene'}</b></div>`).join('')}</div>
+      <div class="ntp${FIJOS?'':' n2'}">${[['Descuento en factura',p.dsc?.length?p.dsc.length+(p.dsc.length===1?' grupo':' grupos'):null],FIJOS&&['Bultos fijos',p.fij.length?fB(sum(p.fij,'f'))+' bultos':(p.bf>0?fB(p.bf)+' bultos':null)],['Bultos variables',p.var.length?p.var.length+(p.var.length===1?' grupo':' grupos'):null]].filter(Boolean).map(([t,v])=>`<div class="${v?'si':'no'}"><span>${t}</span><b>${v||'No tiene'}</b></div>`).join('')}</div>
       ${p.dsc?.length?`<h4 class="nth">Descuentos en factura</h4>${dchips(p.dsc,14)}`:''}
-      ${p.fij.length?`<h4 class="nth">Bultos fijos (sin cargo)</h4><div class="dl">${p.fij.map(x=>`<span class="dc">${esc(x.g)} <b>${fB(x.f)}</b></span>`).join('')}</div>`:(p.bf>0?`<h4 class="nth">Bultos fijos (sin cargo)</h4><p style="margin:0">${fB(p.bf)} bultos</p>`:'')}
+      ${!FIJOS?'':p.fij.length?`<h4 class="nth">Bultos fijos (sin cargo)</h4><div class="dl">${p.fij.map(x=>`<span class="dc">${esc(x.g)} <b>${fB(x.f)}</b></span>`).join('')}</div>`:(p.bf>0?`<h4 class="nth">Bultos fijos (sin cargo)</h4><p style="margin:0">${fB(p.bf)} bultos</p>`:'')}
       ${p.var.length?`<h4 class="nth">Bultos variables (retorno sobre lo que compra)</h4>${dchips(p.var,10)}`:''}
     </section>
     ${bscSec(p)}
