@@ -55,11 +55,17 @@ small,.mut{color:var(--mut)}
 .tabs a{flex:none;color:var(--hdm);text-decoration:none;padding:13px 14px 11px;border-bottom:3px solid transparent;font-weight:600;font-size:15px}
 .tabs a[aria-current=page]{color:#fff;border-color:var(--acc)}
 </style>
+<div id="pwDlg" hidden><form class="login pwbox" id="pwForm" novalidate>
+  <h2 id="pwTit">Elegí tu clave</h2><p id="pwTxt"></p>
+  <label for="pw1">Clave nueva<input id="pw1" type="password" autocomplete="new-password"></label>
+  <label for="pw2">Repetila<input id="pw2" type="password" autocomplete="new-password"></label>
+  <button type="submit" id="pwGo">Guardar clave</button><button type="button" id="pwNo" class="pwno">Cancelar</button>
+  <p class="err" id="pwErr" role="alert"></p></form></div>
 <header class="top">
   <div class="wrap">
     <h1>Negociaciones PDV</h1>
     <p id="asof">Cargando datos…</p>
-    <div class="who" id="who" hidden><span id="whoTxt"></span><button type="button" id="whoRef">Actualizar</button><button type="button" id="whoChg">Salir</button></div>
+    <div class="who" id="who" hidden><span id="whoTxt"></span><button type="button" id="whoRef">Actualizar</button><button type="button" id="whoPw">Cambiar clave</button><button type="button" id="whoChg">Salir</button></div>
     <p class="net" id="net"></p>
     <div class="ctl" id="ctl" hidden>
       <label for="fMesa" id="lMesa" hidden>Mesa<select id="fMesa"><option value="">Todas</option></select></label>
@@ -129,9 +135,14 @@ main{padding-block:20px 48px}
 .login input{height:48px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 12px;font-size:18px;width:100%}
 .login button{height:48px;border-radius:10px;border:0;background:var(--acc);color:var(--onacc);font-weight:700;font-size:17px;cursor:pointer}
 .login .err{color:var(--cr);min-height:1.3em;font-size:14px}
+#pwDlg{position:fixed;inset:0;z-index:40;background:#000a;display:flex;align-items:center;justify-content:center;padding:16px}
+#pwDlg[hidden]{display:none}
+.pwbox{background:var(--bg);border-radius:14px;padding:20px;width:100%;max-width:420px;margin:0}
+.pwbox h2{margin:0}.pwbox p{margin:0;color:var(--mut);font-size:15px}
+.login .pwno{background:transparent;color:var(--mut);border:1px solid var(--line);font-weight:400}
 </style>
 <section id="v-inicio" class="view" hidden><div class="wrap">
-  <div class="lead"><h2>¿Quién sos?</h2><p>Elegí tu perfil y entrá con tu número de celular. La sesión queda abierta en este dispositivo hasta que toques Salir.</p></div>
+  <div class="lead"><h2>¿Quién sos?</h2><p>Elegí tu perfil y entrá con tu clave. La primera vez es tu número de celular y después la app te pide que elijas una clave propia. La sesión queda abierta en este dispositivo hasta que toques Salir.</p></div>
   <div class="rol" id="iRol">
     <button type="button" data-rol="prom" aria-pressed="false"><b>Soy promotor</b><small>Veo solo mis clientes</small></button>
     <button type="button" data-rol="sup" aria-pressed="false"><b>Soy supervisor</b><small>Veo todos los clientes de mi mesa</small></button>
@@ -408,9 +419,29 @@ function useData(res){
 }
 function keep(res){LS.set('tok',res.token);if(!LS.set('cache',{t:Date.now(),perfil:res.perfil,vdr:res.vdr,meta:res.meta,pdv:res.pdv}))LS.del('cache')}
 async function login(P,pw){
-  const res=await api({a:'login',rol:P.rol,id:P.id,clave:pw});
+  let res=await api({a:'login',rol:P.rol,id:P.id,clave:pw});
   if(!res.ok)throw new Error(res.error||'No se pudo entrar.');
+  if(res.cambiar){res=await pedirClave(res.tmp,true);if(!res)throw new Error('Tenés que elegir tu clave para entrar.')}
   keep(res);useData(res);net('');
+}
+function pedirClave(tok,primera){
+  return new Promise(done=>{
+    const d=$('pwDlg');d.hidden=false;
+    $('pwTit').textContent=primera?'Elegí tu clave':'Cambiar mi clave';
+    $('pwTxt').textContent=primera?'Es la primera vez que entrás. Elegí una clave propia para la próxima vez: al menos 6 letras o números, que no sea tu celular.':'Elegí una clave nueva: al menos 6 letras o números, que no sea tu celular.';
+    $('pw1').value='';$('pw2').value='';$('pwErr').textContent='';$('pwGo').textContent='Guardar clave';$('pw1').focus();
+    const fin=r=>{d.hidden=true;$('pwForm').onsubmit=null;$('pwNo').onclick=null;done(r)};
+    $('pwNo').onclick=()=>fin(null);
+    $('pwForm').onsubmit=async e=>{e.preventDefault();
+      const a=$('pw1').value,b=$('pw2').value;
+      if(a.length<6){$('pwErr').textContent='La clave tiene que tener al menos 6 caracteres.';return}
+      if(a!==b){$('pwErr').textContent='Las dos claves no son iguales.';return}
+      $('pwGo').textContent='Guardando…';$('pwErr').textContent='';
+      try{const r=await api({a:'clave',token:tok,nueva:a});
+        if(!r.ok){$('pwErr').textContent=r.error||'No se pudo guardar.';$('pwGo').textContent='Guardar clave';if(r.sesion===false)setTimeout(()=>fin(null),1800);return}
+        fin(r)}
+      catch(err){$('pwErr').textContent=err.message==='Failed to fetch'?'Sin conexión. Probá de nuevo cuando tengas señal.':err.message;$('pwGo').textContent='Guardar clave'}};
+  });
 }
 async function refresh(manual){
   if(!LS.get('tok'))return;
@@ -442,7 +473,7 @@ function logout(msg){
 function rInicio(){
   $('iJefe').hidden=!PF.jefe.length;
   document.querySelectorAll('#iRol button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.rol===rolSel));
-  const f=sel&&sel.rol===rolSel?`<form class="login" id="iForm" novalidate><p>Entrar como <b>${esc(sel.rol==='sup'?'Supervisor · Mesa '+sel.id:sel.rol==='jefe'?'Jefe de ventas · '+sel.nombre:sel.nombre)}</b></p><label for="iPw">Contraseña: tu número de celular<input id="iPw" type="password" inputmode="numeric" autocomplete="current-password" placeholder="Característica y número, sin 0 ni 15"></label><button type="submit" id="iGo">Entrar</button><p class="err" id="iErr" role="alert"></p></form>`:'';
+  const f=sel&&sel.rol===rolSel?`<form class="login" id="iForm" novalidate><p>Entrar como <b>${esc(sel.rol==='sup'?'Supervisor · Mesa '+sel.id:sel.rol==='jefe'?'Jefe de ventas · '+sel.nombre:sel.nombre)}</b></p><label for="iPw">Clave<input id="iPw" type="password" autocomplete="current-password" placeholder="Tu clave (la primera vez, tu celular)"></label><button type="submit" id="iGo">Entrar</button><p class="err" id="iErr" role="alert"></p></form>`:'';
   const opt=(o,small)=>`<button type="button" class="opt${sel?.rol===rolSel&&sel.id===o.id?' cur':''}" data-pid="${esc(o.id)}"><b>${esc(rolSel==='sup'?o.id:o.nombre)}</b><small>${small}</small></button>${sel?.rol===rolSel&&sel.id===o.id?f:''}`;
   let h=loginMsg?`<p class="note" style="margin-top:16px">${esc(loginMsg)}</p>`:'';
   if(!PF.prom.length&&!PF.sup.length){h+=`<p class="empty" style="margin-top:18px">${pfErr?esc('No se pudo conectar con la planilla: '+pfErr)+' <button type="button" class="lnk" id="iRetry">Reintentar</button>':'Cargando perfiles…'}</p>`}
@@ -709,6 +740,7 @@ function route(){
 function bind(){
   $('fVdr').onchange=e=>{S.vdr=e.target.value;LIM=60;render()};
   $('whoChg').onclick=()=>logout();
+  $('whoPw').onclick=async()=>{const r=await pedirClave(LS.get('tok'),false);if(!r)return;keep(r);useData(r);render();net('Listo: tu clave cambió.')};
   $('whoRef').onclick=()=>refresh(true);
   $('iRol').onclick=e=>{const b=e.target.closest('[data-rol]');if(!b)return;rolSel=b.dataset.rol;sel=null;loginMsg='';rInicio()};
   $('fMesa').onchange=e=>{S.mesa=e.target.value;S.vdr='';fillVdr();LIM=60;render()};
@@ -717,7 +749,7 @@ function bind(){
     const L=rolSel==='prom'?PF.prom:rolSel==='sup'?PF.sup:PF.jefe,o=L.find(x=>x.id===a.dataset.pid);if(!o)return;
     sel={rol:rolSel,id:o.id,nombre:o.nombre};rInicio();$('iForm')?.scrollIntoView({block:'center'});$('iPw')?.focus({preventScroll:true})};
   $('iList').addEventListener('submit',async e=>{e.preventDefault();if(busy||!sel)return;
-    const pw=$('iPw').value;if(canon(pw).length<10){$('iErr').textContent='Ingresá tu celular completo, con la característica.';return}
+    const pw=$('iPw').value;if(!pw.trim()){$('iErr').textContent='Ingresá tu clave. Si es la primera vez, es tu celular con la característica.';return}
     busy=true;$('iGo').textContent='Verificando…';$('iErr').textContent='';
     try{await login(sel,pw);sel=null;rolSel='';loginMsg='';S.q='';LIM=60;scrollTo(0,0);if(location.hash==='#resumen')route();else location.hash='resumen'}
     catch(err){$('iErr').textContent=err.message==='Failed to fetch'?'Sin conexión. Probá de nuevo cuando tengas señal.':err.message;$('iGo').textContent='Entrar'}

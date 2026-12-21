@@ -34,6 +34,7 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('Negociaciones PDV')
     .addItem('Actualizar datos de la app', 'actualizarApp')
     .addItem('Ver cuántos PDV ve cada perfil', 'probar')
+    .addItem('Resetear la clave de alguien', 'resetearClave')
     .addToUi();
 }
 
@@ -71,6 +72,7 @@ function responder_(q) {
     if (q.a === 'perfiles') out = perfiles_();
     else if (q.a === 'login') out = login_(q.rol, q.id, q.clave);
     else if (q.a === 'datos') out = datos_(q.token);
+    else if (q.a === 'clave') out = cambiarClave_(q.token, q.nueva);
     else out = { ok: false, error: 'Acción desconocida' };
   } catch (err) {
     out = { ok: false, error: 'Error en la planilla: ' + (err && err.message ? err.message : err) };
@@ -93,12 +95,73 @@ function login_(rol, id, clave) {
   var fallos = Number(cache.get(key) || 0);
   if (fallos >= MAX_FALLOS) return { ok: false, error: 'Demasiados intentos. Probá de nuevo en 15 minutos.' };
   var USR = leerTabla_(HOJAS.USR), u = buscarUsuario_(USR, rol, id);
-  if (!u || !u.cel || canon_(clave) !== canon_(u.cel)) {
+  var g = u ? claveGuardada_(u) : null;
+  var ok = !!u && (g ? hashClave_(clave, g.salt) === g.hash : (!!u.cel && canon_(clave).length >= 10 && canon_(clave) === canon_(u.cel)));
+  if (!ok) {
     cache.put(key, String(fallos + 1), 900);
-    return { ok: false, error: 'Contraseña incorrecta. Es tu número de celular con característica, sin 0 ni 15.' };
+    return { ok: false, error: 'Clave incorrecta. Si es la primera vez que entrás, es tu número de celular con característica, sin 0 ni 15.' };
   }
   cache.remove(key);
-  return respuestaDatos_(u, leerApp_(), firmar_({ r: u.rol, i: u.id, e: Date.now() + TOKEN_DIAS * 864e5 }), USR);
+  // primera vez (todavía con el celular): tiene que elegir una clave propia antes de ver los datos
+  if (!g) return { ok: true, cambiar: true, tmp: firmar_({ r: u.rol, i: u.id, c: 1, e: Date.now() + 30 * 60000 }), nombre: u.nombre };
+  return respuestaDatos_(u, leerApp_(), tokenDe_(u, g), USR);
+}
+
+function tokenDe_(u, g) { return firmar_({ r: u.rol, i: u.id, v: g.hash.slice(0, 10), e: Date.now() + TOKEN_DIAS * 864e5 }); }
+
+function claveKey_(u) { return 'CLAVE_' + u.rol + '_' + u.id; }
+
+function claveGuardada_(u) {
+  var v = PropertiesService.getScriptProperties().getProperty(claveKey_(u));
+  if (!v) return null;
+  var p = v.split(':');
+  return p.length === 2 ? { salt: p[0], hash: p[1] } : null;
+}
+
+function hashClave_(clave, salt) {
+  var h = String(clave == null ? '' : clave);
+  for (var i = 0; i < 500; i++) h = Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(h + '|' + clave, salt));
+  return h;
+}
+
+function cambiarClave_(token, nueva) {
+  var t = verificar_(token);
+  if (!t) return { ok: false, sesion: false, error: 'Pasó mucho tiempo. Entrá de nuevo con tu celular.' };
+  var USR = leerTabla_(HOJAS.USR), u = buscarUsuario_(USR, t.r, t.i);
+  if (!u) return { ok: false, sesion: false, error: 'Tu usuario no está activo. Consultá con el analista.' };
+  var g = claveGuardada_(u);
+  if (!(t.c === 1 && !g) && !(g && t.v === g.hash.slice(0, 10))) return { ok: false, sesion: false, error: 'Tu sesión cambió. Entrá de nuevo.' };
+  nueva = String(nueva == null ? '' : nueva);
+  var err = validarClave_(nueva, u);
+  if (err) return { ok: false, error: err };
+  var salt = Utilities.getUuid().replace(/-/g, '');
+  var g2 = { salt: salt, hash: hashClave_(nueva, salt) };
+  PropertiesService.getScriptProperties().setProperty(claveKey_(u), g2.salt + ':' + g2.hash);
+  return respuestaDatos_(u, leerApp_(), tokenDe_(u, g2), USR);
+}
+
+function validarClave_(c, u) {
+  if (c.length < 6) return 'La clave tiene que tener al menos 6 caracteres.';
+  if (c.length > 40) return 'La clave es demasiado larga (máximo 40 caracteres).';
+  if (/^(.)\1+$/.test(c)) return 'Elegí una clave que no sea el mismo carácter repetido.';
+  if (/^(012345|123456|234567|345678|456789|987654|876543|765432|654321|543210|abcdef|qwerty|contrase|password|clave)/i.test(c)) return 'Elegí una clave menos fácil de adivinar.';
+  var d = canon_(c);
+  if (u.cel && d.length >= 6 && canon_(u.cel).indexOf(d) >= 0) return 'La clave no puede ser tu número de celular ni una parte de él.';
+  return '';
+}
+
+function resetearClave() {
+  var ui = SpreadsheetApp.getUi(), l = usuarios_(leerTabla_(HOJAS.USR));
+  var txt = l.map(function (u, i) {
+    return (i + 1) + '. ' + u.nombre + (u.rol === 'prom' ? ' (VDR ' + u.id + ')' : u.rol === 'sup' ? ' (supervisor ' + u.id + ')' : ' (jefe)') +
+      (claveGuardada_(u) ? ' · tiene clave propia' : ' · todavía entra con el celular');
+  }).join('\n');
+  var r = ui.prompt('Resetear la clave de alguien', 'Escribí el número de la persona. Va a volver a entrar con su celular y tendrá que elegir una clave nueva.\n\n' + txt, ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return;
+  var u = l[parseInt(r.getResponseText(), 10) - 1];
+  if (!u) { ui.alert('No encontré ese número.'); return; }
+  PropertiesService.getScriptProperties().deleteProperty(claveKey_(u));
+  ui.alert('Listo', 'Se borró la clave de ' + u.nombre + '. La próxima vez entra con su celular y elige una nueva.', ui.ButtonSet.OK);
 }
 
 function datos_(token) {
@@ -106,6 +169,8 @@ function datos_(token) {
   if (!t) return { ok: false, sesion: false, error: 'La sesión venció. Entrá de nuevo con tu celular.' };
   var USR = leerTabla_(HOJAS.USR), u = buscarUsuario_(USR, t.r, t.i);
   if (!u) return { ok: false, sesion: false, error: 'Tu usuario no está activo. Consultá con el analista.' };
+  var g = claveGuardada_(u);  // las sesiones viejas (sin clave propia) o de una clave anterior ya no sirven
+  if (!g || t.c || t.v !== g.hash.slice(0, 10)) return { ok: false, sesion: false, error: 'Ahora cada uno tiene su clave. Entrá de nuevo: la primera vez es tu celular y después elegís tu clave.' };
   return respuestaDatos_(u, leerApp_(), token, USR);
 }
 
