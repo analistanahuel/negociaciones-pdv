@@ -488,6 +488,7 @@ function construir_(T, fd, hoy) {
       sub: txt_(col_(n0, ['SUBCANAL'])) || txt_(col_(pad, ['Descripcion subcanal'])),
       polo: !!POLO[c], ini: ini, ven: ven,
       dsc: pctLista_(neg, ['Descripción'], ['Bonif. parc. cond. (%)']),
+      bvar: pctLista_(neg, ['Descripción'], ['Bultos variables (%)']),
       bf: bul ? bul.reduce(function (t, o) { return t + (num_(col_(o, ['Bultos Fijos'])) || 0); }, 0) : null,
       ret: bul ? pctLista_(bul, ['Descripción'], ['Variables(%)']) : [],
       bsc: bul ? bul.map(function (o) {
