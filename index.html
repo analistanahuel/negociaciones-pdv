@@ -146,7 +146,7 @@ main{padding-block:20px 48px}
   <div class="cols">
     <div class="blk" id="rMesaBlk" style="grid-column:1/-1" hidden><div class="bh"><h3>Por mesa</h3><span class="mut perB">bultos</span></div><div id="rMesa"></div></div>
     <div class="blk"><div class="bh"><h3>Próximos a vencer</h3><a href="#vencimientos">Ver todos</a></div><div id="rNext"></div></div>
-    <div class="blk" id="rScBlk" hidden><div class="bh"><h3>Sin cargo por entregar</h3><span class="mut" id="rScSub"></span></div><div id="rSc"></div></div>
+    <div class="blk" id="rScBlk" hidden><div class="bh"><h3 id="rScTit">Sin cargo por entregar</h3><span class="mut" id="rScSub"></span></div><div id="rSc"></div></div>
     <div class="blk"><div class="bh"><h3>Por canal</h3><span class="mut perB">bultos</span></div><div id="rCanal"></div></div>
     <div class="blk"><div class="bh"><h3>Principales por volumen</h3><span class="mut perB">bultos</span></div><div id="rTop"></div></div>
     <div>
@@ -474,11 +474,12 @@ function rResumen(){
   const nx=B.filter(p=>p.e==='venc'||p.e==='v30'||p.e==='v90').sort((a,b)=>a.d-b.d).slice(0,6);
   $('rNext').innerHTML=nx.length?nx.map(p=>row(p,true)).join(''):'<p class="empty">Ningún PDV vence en los próximos 90 días.</p>';
   // sin cargo pendiente del mes
-  const sp=B.map(p=>({p,z:scPend(p)})).filter(x=>x.z&&x.z.q>0).sort((a,b)=>b.z.q-a.z.q);
-  $('rScBlk').hidden=!FIJOS||!B.some(p=>scPend(p));
+  const PF=FIJOS?scPend:retPend;$('rScTit').textContent=FIJOS?'Sin cargo por entregar':'Retorno por entregar';
+  const sp=B.map(p=>({p,z:PF(p)})).filter(x=>x.z&&x.z.q>0).sort((a,b)=>b.z.q-a.z.q);
+  $('rScBlk').hidden=!B.some(p=>PF(p));
   if(!$('rScBlk').hidden){const i=scIdx(),mq=Math.max(1,sp[0]?.z.q||1);
     $('rScSub').textContent=`${fB(sp.reduce((t,x)=>t+x.z.q,0))} bultos · ${sp.length} PDV`+(i>=0?' · '+scMesLbl(i):'');
-    $('rSc').innerHTML=sp.slice(0,8).map(x=>`<button class="hr" type="button" data-c="${x.p.c}"><b>${esc(x.p.nm)}</b><em>${fB(x.z.q)}</em><small>#${x.p.c} · ${x.z.cats?x.z.cats.filter(c=>c.q).map(c=>'quedan '+fB(c.q)+' '+CATN[c.k].toLowerCase()).join(' · '):'a pagar '+fB(x.z.t)+' · entregado '+fB(x.z.e)}${!isProm()&&x.p.vdr!=null?' · '+esc(vName(x.p.vdr)):''}</small><span class="bar"><i style="width:${(x.z.q/mq*100).toFixed(1)}%"></i></span></button>`).join('')||'<p class="empty">Ya se entregó todo el sin cargo del mes.</p>'}
+    $('rSc').innerHTML=sp.slice(0,8).map(x=>`<button class="hr" type="button" data-c="${x.p.c}"><b>${esc(x.p.nm)}</b><em>${fB(x.z.q)}</em><small>#${x.p.c} · ${x.z.cats?x.z.cats.filter(c=>c.q).map(c=>'quedan '+fB(c.q)+' '+CATN[c.k].toLowerCase()).join(' · '):'a pagar '+fB(x.z.t)+' · entregado '+fB(x.z.e)}${!isProm()&&x.p.vdr!=null?' · '+esc(vName(x.p.vdr)):''}</small><span class="bar"><i style="width:${(x.z.q/mq*100).toFixed(1)}%"></i></span></button>`).join('')||`<p class="empty">Ya se entregó todo el ${FIJOS?'sin cargo':'retorno'} del mes.</p>`}
   // canal
   const cmap={};B.forEach(p=>{const k=p.can||'Sin canal';(cmap[k]=cmap[k]||[]).push(p)});
   const cl=Object.entries(cmap).map(([k,a])=>({k,a,bu:sum(a,'bu')})).sort((x,y)=>y.bu-x.bu);
@@ -566,12 +567,22 @@ function scPend(p){const L=p.bsc||[],t=sum(L,'t');if(!t||!META.sc)return null;co
     q=r1(cats.reduce((a,c)=>a+c.q,0))}
   return{t,e,q,i,cats}}
 function scMesLbl(i){const mv=META.meses||[],m=mv[i];if(!m)return '';const par=META.parcial&&META.parcial.mes===m;return MES[+m.slice(5)-1]+(par?' (hasta el '+META.parcial.hasta+')':'')}
+function retPend(p){
+  const L=p.bsc||[],R=L.filter(x=>x.p>0&&(x.bv||0)>0);if(!R.length||!META.sc)return null;const i=scIdx();
+  const byR={},byF={};R.forEach(x=>{const k=catGrupo(x.g);byR[k]=(byR[k]||0)+x.bv});L.filter(x=>x.f>0).forEach(x=>{const k=catGrupo(x.g);byF[k]=(byF[k]||0)+x.f});
+  const t=r1(Object.values(byR).reduce((a,b)=>a+b,0));let cats=null,e,q;
+  if(p.scc&&i>=0){cats=Object.keys(byR).map(k=>{const ek=(p.scc[k]||[])[i]||0,er=Math.max(0,r1(ek-(byF[k]||0)));return{k,t:byR[k],e:Math.min(er,byR[k]),q:Math.max(0,r1(byR[k]-er))}});
+    e=r1(cats.reduce((a,c)=>a+c.e,0));q=r1(cats.reduce((a,c)=>a+c.q,0))}
+  else{const er=Math.max(0,r1((i>=0?((p.sc||[])[i]||0):0)-sum(L,'f')));e=Math.min(er,t);q=Math.max(0,r1(t-er))}
+  return{t,e,q,i,cats,conF:Object.keys(byR).some(k=>byF[k])}}
 function retSec(p){
   const L=(p.bsc||[]).filter(x=>x.p>0);if(!L.length)return '';
   const mb=META.mesBul?MES[+META.mesBul.slice(5)-1]+' '+META.mesBul.slice(0,4):'';
   return `<section><h3>Bultos de retorno</h3><p class="mut" style="margin:0 0 8px;font-size:13px">Liquidación de Chess${mb?' sobre la venta de '+esc(mb):''}.</p>
-    <div class="big"><div><b>${fB(sum(L,'bv'))}</b> <span>bultos de retorno</span></div></div>
-    <div class="bsc">${L.map(x=>`<div><span><b>${esc(x.g)}</b><small>Retorno ${nf1.format(x.p)}% de ${fB(x.v)} bultos vendidos</small></span><b>${fB(x.bv)}</b></div>`).join('')}</div></section>`;
+    <div class="big"><div><b>${fB(sum(L,'bv'))}</b> <span>bultos de retorno a pagar</span></div></div>
+    ${(()=>{const z=retPend(p);if(!z||!z.t)return '';const pc=Math.min(100,z.e/z.t*100),ml=z.i>=0?scMesLbl(z.i):'este mes';
+      return `<div class="scp"><span class="bar"><i style="width:${pc.toFixed(1)}%"></i></span><p><span>Entregado en ${esc(ml)}: <b>${fB(z.e)}</b></span><span class="${z.q?'q':'ok'}">${z.q?'Quedan <b>'+fB(z.q)+'</b>':'Completo'}</span></p>${z.cats&&z.cats.length>1?`<div class="scc">${z.cats.map(c=>`<div><b>${esc(CATN[c.k])}</b><span>a pagar ${fB(c.t)} · entregado ${fB(c.e)}</span><em class="${c.q?'q':'ok'}">${c.q?'quedan '+fB(c.q):'completo'}</em></div>`).join('')}</div>`:''}${z.conF?`<small class="mut">Este PDV también tiene bultos fijos en la misma categoría: lo entregado sin cargo se cuenta primero contra los fijos.</small>`:''}</div>`})()}
+    <div class="bsc">${L.map(x=>`<div><span><b>${esc(x.g)}</b><small>Retorno ${nf1.format(x.p)}% de ${fB(x.v)} bultos vendidos = ${fB(x.bv)}</small></span><b>${fB(x.bv)}</b></div>`).join('')}</div></section>`;
 }
 function bscSec(p){
   if(!FIJOS)return retSec(p);
