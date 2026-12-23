@@ -1,6 +1,6 @@
 // Negociaciones PDV — guarda la app para abrirla sin señal.
 // Los datos de clientes NO pasan por acá: los guarda la propia app en el celular de cada usuario.
-const CACHE = 'negpdv-v16';
+const CACHE = 'negpdv-v17';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
@@ -16,7 +16,7 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || u.origin !== location.origin) return; // la API de Google va directo
   if (e.request.mode === 'navigate') {
     // primero la red (para que lleguen las actualizaciones), si no hay señal la copia guardada
-    e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(CACHE).then(k => k.put('./index.html', c)); return r; })
+    e.respondWith(fetch(e.request.url, { cache: 'no-cache' }).then(r => { const c = r.clone(); caches.open(CACHE).then(k => k.put('./index.html', c)); return r; })
       .catch(() => caches.match('./index.html')));
     return;
   }

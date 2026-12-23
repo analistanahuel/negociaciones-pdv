@@ -488,9 +488,14 @@ function pedirClave(tok,primera){
       catch(err){$('pwErr').textContent=err.message==='Failed to fetch'?'Sin conexión. Probá de nuevo cuando tengas señal.':err.message;$('pwGo').textContent='Guardar clave'}};
   });
 }
+/* si hay una versión nueva publicada, recarga la página una sola vez para tomarla */
+const APPV=17;
+function chkVer(){if(location.protocol!=='https:')return;
+  fetch('sw.js?v='+Date.now(),{cache:'no-store'}).then(r=>r.text()).then(t=>{const m=t.match(/negpdv-v(\d+)/);
+    if(m&&+m[1]>APPV&&sessionStorage.getItem('negpdv.rl')!==m[1]){sessionStorage.setItem('negpdv.rl',m[1]);location.reload()}}).catch(()=>{})}
 async function refresh(manual){
   if(!LS.get('tok'))return;
-  if(manual){$('whoRef').textContent='Actualizando…'}
+  if(manual){$('whoRef').textContent='Actualizando…';chkVer()}
   try{
     const res=await api({a:'datos',token:LS.get('tok')});
     if(!res.ok){if(res.sesion===false)logout(res.error);else net(res.error);return}
@@ -999,6 +1004,7 @@ function start(){
   addEventListener('appinstalled',()=>{instEv=null;$('inst').hidden=true});
   $('instBtn').onclick=async()=>{if(!instEv)return;instEv.prompt();try{await instEv.userChoice}catch(e){}instEv=null;$('inst').hidden=true};
   if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+  chkVer();document.addEventListener('visibilitychange',()=>{if(!document.hidden)chkVer()});
   const c=LS.get('cache'),tok=LS.get('tok'),pf=LS.get('perfiles');
   if(pf)PF=Object.assign(PF,pf);
   if(c&&tok)useData(c);
