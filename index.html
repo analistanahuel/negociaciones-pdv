@@ -81,6 +81,7 @@ small,.mut{color:var(--mut)}
   <a href="#vencimientos" data-v="vencimientos">Vencimientos</a>
   <a href="#clientes" data-v="clientes">Clientes</a>
   <a href="#faltan" data-v="faltan" id="tFal" hidden>Contratos a cargar</a>
+  <a href="#control" data-v="control" id="tCtl" hidden>Control</a>
 </div></nav>
 
 <style>
@@ -149,6 +150,7 @@ main{padding-block:20px 48px}
     <button type="button" data-rol="prom" aria-pressed="false"><b>Soy promotor</b><small>Veo solo mis clientes</small></button>
     <button type="button" data-rol="sup" aria-pressed="false"><b>Soy supervisor</b><small>Veo todos los clientes de mi mesa</small></button>
     <button type="button" data-rol="jefe" aria-pressed="false" id="iJefe" hidden><b>Soy jefe de ventas</b><small>Veo todos los clientes de todas las mesas</small></button>
+    <button type="button" data-rol="ana" aria-pressed="false" id="iAna" hidden><b>Soy analista</b><small>Todas las mesas, sin cargo y control de datos</small></button>
   </div>
   <div id="iList"></div>
 </div></section>
@@ -220,7 +222,7 @@ main{padding-block:20px 48px}
       <option value="ven">Vence primero</option><option value="bu">Más volumen</option><option value="pd">Mayor % de descuento</option><option value="az">Nombre A–Z</option>
     </select></label>
   </div>
-  <div class="tg"><button type="button" id="fPolo" aria-pressed="false">En polo gastronómico</button><button type="button" id="fSinct" aria-pressed="false">Sin contrato leído</button><button type="button" id="fClear">Limpiar filtros</button></div>
+  <div class="tg"><button type="button" id="fPolo" aria-pressed="false">En polo gastronómico</button><button type="button" id="fSinct" aria-pressed="false">Sin contrato leído</button><button type="button" id="fClear">Limpiar filtros</button><button type="button" id="cCsv" hidden>Descargar Excel</button></div>
   <div class="cnt"><b id="cCount"></b><span class="mut" id="cSum"></span></div>
   <div id="cList"></div>
   <button class="more" id="cMore" type="button" hidden>Mostrar más</button>
@@ -242,6 +244,25 @@ main{padding-block:20px 48px}
   <div class="kpis" id="fKpi"></div>
   <div class="fact"><button type="button" id="fShare">Compartir lista</button><span id="fShTxt">Para mandarle a cada promotor solo lo suyo, elegilo arriba en «Promotor».</span></div>
   <div id="fList"></div>
+</div></section>
+
+<style>
+.ctlk{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:14px 0}
+.ctlk button{text-align:left;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);cursor:pointer;min-height:44px}
+.ctlk button b{display:block;font-size:24px}.ctlk button span{font-size:14px;color:var(--mut)}
+.ctlk button.am b{color:var(--am)}.ctlk button.cr b{color:var(--cr)}
+.ctlk button[aria-pressed=true]{border-color:var(--pr);box-shadow:inset 0 0 0 1px var(--pr)}
+.avs{margin:10px 0 0;padding-left:20px}.avs li{margin:4px 0}
+details.cg{border-top:1px solid var(--line);padding:10px 0}details.cg summary{cursor:pointer;font-weight:700;font-size:17px;min-height:32px}
+details.cg summary span{font-weight:400;color:var(--mut);font-size:15px}
+</style>
+<section id="v-control" class="view" hidden><div class="wrap">
+  <div class="lead"><h2>Control de datos</h2><p id="kSub"></p></div>
+  <div class="fact"><button type="button" id="kCsv">Descargar Excel (todos los PDV)</button><span>Con un filtro de mesa o promotor arriba, baja solo esos.</span></div>
+  <div class="grp"><div class="bh"><h3>Avisos de la última actualización</h3></div><div id="kAv"></div></div>
+  <div class="grp"><div class="bh"><h3>Chess contra contratos</h3></div><div class="ctlk" id="kChess"></div></div>
+  <div class="grp"><div class="bh"><h3>Datos para revisar</h3></div><div class="ctlk" id="kDat"></div></div>
+  <div id="kList"></div>
 </div></section>
 </main>
 
@@ -348,7 +369,7 @@ const sum=(a,k)=>a.reduce((t,p)=>t+(p[k]||0),0);
 const TAGS=['Exclusividad','Equipos de frío','Espacio / góndola','Imagen','Redes / eventos'];
 const MESAS=['AG','Carlos Paz','Río 3','Temporada','Sup. Badesso (sin mesa)'];
 const EST={venc:'Vencido',v30:'Vence ≤30 d',v90:'Vence 31–90 d',vig:'Vigente',sin:'Sin negociación'};
-let PF={prom:[],sup:[],jefe:[],vdr:{}};
+let PF={prom:[],sup:[],jefe:[],ana:[],vdr:{}};
 const vName=v=>v==null?'Sin VDR':PF.vdr[v]?`${PF.vdr[v]} (VDR ${v})`:`VDR ${v}`;
 const supName=m=>(PF.sup.find(x=>x.id===m)||{}).nombre||'';
 let PER='',PERY='',TRL='',NC=0;
@@ -361,7 +382,7 @@ function period(){
   document.querySelectorAll('.perB').forEach(e=>e.textContent='bultos '+PERY);
   $('asof').textContent=`Hoy ${T.toLocaleDateString('es-AR')}`+(META.actualizado?` · datos al ${fD(META.actualizado)}`:'')+(PERY?` · venta ${PERY}`:'')+(par?` (${f(par.mes)} hasta el ${par.hasta})`:'');
 }
-const FIJOS=false; // por ahora no se muestran los bultos fijos ni lo entregado / pendiente de sin cargo
+let FIJOS=false; // los bultos fijos y lo entregado / pendiente de sin cargo solo los ve el analista
 let ALL=[],BY={},S={perfil:null,mesa:'',vdr:'',q:'',est:'',can:'',tag:'',neg:'',polo:false,sinct:false,sort:'ven'},LIM=60,lastView='resumen';
 
 function prep(p){
@@ -380,11 +401,13 @@ function prep(p){
 const dLbl=p=>p.hb&&pdt(p.ven)>=T?`Fuera de Chess hace ${-p.d} d`:p.d==null?'Sin negociación':p.d<-1?`Venció hace ${-p.d} d`:p.d===-1?'Venció ayer':p.d===0?'Vence hoy':p.d===1?'Vence mañana':`Vence en ${p.d} d`;
 const pill=p=>`<span class="pill e-${p.e}">${esc(p.e==='vig'?'Vigente · '+fD(p.ven):dLbl(p))}</span>`;
 const isProm=()=>S.perfil?.rol==='prom';
-const isJefe=()=>S.perfil?.rol==='jefe';
+const todo=r=>r==='jefe'||r==='ana';  // jefe y analista ven todas las mesas
+const isJefe=()=>todo(S.perfil?.rol);
+const isAna=()=>S.perfil?.rol==='ana';
 const scope=()=>{const P=S.perfil;if(!P)return'';if(P.rol==='prom')return vName(+P.id);
-  return (P.rol==='jefe'?(S.mesa?`Mesa ${S.mesa}`:'Todas las mesas'):`Mesa ${P.id}`)+(S.vdr?' · '+vName(+S.vdr):'')};
+  return (todo(P.rol)?(S.mesa?`Mesa ${S.mesa}`:'Todas las mesas'):`Mesa ${P.id}`)+(S.vdr?' · '+vName(+S.vdr):'')};
 const base=()=>{const P=S.perfil;if(!P)return[];return ALL.filter(p=>P.rol==='prom'?String(p.vdr)===P.id:
-  (P.rol==='jefe'?(!S.mesa||p.mesa===S.mesa):p.mesa===P.id)&&(!S.vdr||String(p.vdr)===S.vdr))};
+  (todo(P.rol)?(!S.mesa||p.mesa===S.mesa):p.mesa===P.id)&&(!S.vdr||String(p.vdr)===S.vdr))};
 const chipsOf=p=>`<span class="chips">${[p.can,p.sub].filter(Boolean).map(x=>`<span class="chip">${esc(x)}</span>`).join('')}${p.polo?'<span class="chip polo">Polo</span>':''}${p.nt.filter(t=>t!=='Descuento en factura').map(t=>`<span class="chip neg">${esc(t)}</span>`).join('')}${p.asig?`<span class="chip">${/temporada/i.test(p.asig)?'Temporada':'Reasignado'}</span>`:''}${p.hb?'<span class="chip">Ya no está en Chess</span>':''}${p.tg.map(t=>`<span class="chip">${esc(t)}</span>`).join('')}</span>`;
 function row(p,withDate){
   const d=pdt(p.ven);
@@ -405,9 +428,9 @@ function fillMesa(){
 function fillVdr(){
   const P=S.perfil;
   if(!P||P.rol==='prom'){S.vdr='';return}
-  const src=ALL.filter(p=>P.rol==='jefe'?(!S.mesa||p.mesa===S.mesa):p.mesa===P.id);
+  const src=ALL.filter(p=>todo(P.rol)?(!S.mesa||p.mesa===S.mesa):p.mesa===P.id);
   const vs=[...new Set(src.map(p=>p.vdr).filter(v=>v!=null))].sort((a,b)=>a-b);
-  $('fVdr').innerHTML=`<option value="">${P.rol==='jefe'&&!S.mesa?'Todos':'Todos los de la mesa'}</option>`+vs.map(v=>`<option value="${v}">${esc(vName(v))} · ${src.filter(p=>p.vdr===v).length} PDV</option>`).join('');
+  $('fVdr').innerHTML=`<option value="">${todo(P.rol)&&!S.mesa?'Todos':'Todos los de la mesa'}</option>`+vs.map(v=>`<option value="${v}">${esc(vName(v))} · ${src.filter(p=>p.vdr===v).length} PDV</option>`).join('');
   if(!vs.map(String).includes(S.vdr))S.vdr='';
   $('fVdr').value=S.vdr;
 }
@@ -415,9 +438,9 @@ function header(){
   const P=S.perfil,on=!!P&&lastView!=='inicio';
   $('who').hidden=!P;$('ctl').hidden=!on;$('tabs').hidden=!on;
   if(!P)return;
-  $('whoTxt').innerHTML=P.rol==='prom'?`Promotor: <b>${esc(P.nombre||'VDR '+P.id)}</b> · VDR ${esc(P.id)}${mesaOf(P.id)?' · '+esc(mesaOf(P.id)):''}`:P.rol==='jefe'?`Jefe de ventas · <b>${esc(P.nombre)}</b> · todas las mesas`:`Supervisor · <b>Mesa ${esc(P.id)}</b>${P.nombre?' · '+esc(P.nombre):''}`;
-  $('lVdr').hidden=P.rol==='prom';$('lMesa').hidden=P.rol!=='jefe';$('tFal').hidden=P.rol==='prom';
-  $('ctl').classList.toggle('sup',P.rol==='sup');$('ctl').classList.toggle('jefe',P.rol==='jefe');
+  $('whoTxt').innerHTML=P.rol==='prom'?`Promotor: <b>${esc(P.nombre||'VDR '+P.id)}</b> · VDR ${esc(P.id)}${mesaOf(P.id)?' · '+esc(mesaOf(P.id)):''}`:P.rol==='jefe'?`Jefe de ventas · <b>${esc(P.nombre)}</b> · todas las mesas`:P.rol==='ana'?`Analista · <b>${esc(P.nombre)}</b> · todas las mesas`:`Supervisor · <b>Mesa ${esc(P.id)}</b>${P.nombre?' · '+esc(P.nombre):''}`;
+  $('lVdr').hidden=P.rol==='prom';$('lMesa').hidden=!todo(P.rol);$('tFal').hidden=P.rol==='prom';$('tCtl').hidden=P.rol!=='ana';$('cCsv').hidden=P.rol!=='ana';
+  $('ctl').classList.toggle('sup',P.rol==='sup');$('ctl').classList.toggle('jefe',todo(P.rol));
 }
 /* ---------- inicio y acceso ---------- */
 let rolSel='',sel=null,busy=false,loginMsg='',pfErr='';
@@ -436,6 +459,7 @@ const net=t=>{$('net').textContent=t||''};
 const hhmm=t=>new Date(t).toLocaleString('es-AR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
 function useData(res){
   S.perfil=res.perfil;if(res.vdr)PF.vdr=res.vdr;if(res.meta)META=res.meta;period();
+  FIJOS=res.perfil?.rol==='ana';
   ALL=res.pdv||[];BY={};ALL.forEach(p=>{prep(p);BY[p.c]=p});prepFalta();fillSelects();fillMesa();fillVdr();
 }
 function keep(res){LS.set('tok',res.token);if(!LS.set('cache',{t:Date.now(),perfil:res.perfil,vdr:res.vdr,meta:res.meta,pdv:res.pdv}))LS.del('cache')}
@@ -480,8 +504,8 @@ async function loadPerfiles(){
   try{
     const r=await api({a:'perfiles'});
     if(!r.ok)throw new Error(r.error||'Error');
-    PF.prom=r.prom;PF.sup=r.sup;PF.jefe=r.jefe;PF.vdr=Object.assign({},PF.vdr,r.vdr);pfErr='';
-    LS.set('perfiles',{prom:r.prom,sup:r.sup,jefe:r.jefe,vdr:r.vdr});
+    PF.prom=r.prom;PF.sup=r.sup;PF.jefe=r.jefe;PF.ana=r.ana||[];PF.vdr=Object.assign({},PF.vdr,r.vdr);pfErr='';
+    LS.set('perfiles',{prom:r.prom,sup:r.sup,jefe:r.jefe,ana:PF.ana,vdr:r.vdr});
     if(!S.perfil&&r.meta){META=r.meta;period()}
   }catch(e){pfErr=e.message}
   if(lastView==='inicio')rInicio();else header();
@@ -492,18 +516,19 @@ function logout(msg){
   if(location.hash==='#inicio')route();else location.hash='inicio';
 }
 function rInicio(){
-  $('iJefe').hidden=!PF.jefe.length;
+  $('iJefe').hidden=!PF.jefe.length;$('iAna').hidden=!(PF.ana||[]).length;
   document.querySelectorAll('#iRol button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.rol===rolSel));
-  const f=sel&&sel.rol===rolSel?`<form class="login" id="iForm" novalidate><p>Entrar como <b>${esc(sel.rol==='sup'?'Supervisor · Mesa '+sel.id:sel.rol==='jefe'?'Jefe de ventas · '+sel.nombre:sel.nombre)}</b></p><label for="iPw">Clave<input id="iPw" type="password" autocomplete="current-password" placeholder="Tu clave (la primera vez, tu celular)"></label><button type="submit" id="iGo">Entrar</button><p class="err" id="iErr" role="alert"></p></form>`:'';
+  const f=sel&&sel.rol===rolSel?`<form class="login" id="iForm" novalidate><p>Entrar como <b>${esc(sel.rol==='sup'?'Supervisor · Mesa '+sel.id:sel.rol==='jefe'?'Jefe de ventas · '+sel.nombre:sel.rol==='ana'?'Analista · '+sel.nombre:sel.nombre)}</b></p><label for="iPw">Clave<input id="iPw" type="password" autocomplete="current-password" placeholder="${sel.rol==='ana'?'Tu clave':'Tu clave (la primera vez, tu celular)'}"></label><button type="submit" id="iGo">Entrar</button><p class="err" id="iErr" role="alert"></p></form>`:'';
   const opt=(o,small)=>`<button type="button" class="opt${sel?.rol===rolSel&&sel.id===o.id?' cur':''}" data-pid="${esc(o.id)}"><b>${esc(rolSel==='sup'?o.id:o.nombre)}</b><small>${small}</small></button>${sel?.rol===rolSel&&sel.id===o.id?f:''}`;
   let h=loginMsg?`<p class="note" style="margin-top:16px">${esc(loginMsg)}</p>`:'';
   if(!PF.prom.length&&!PF.sup.length){h+=`<p class="empty" style="margin-top:18px">${pfErr?esc('No se pudo conectar con la planilla: '+pfErr)+' <button type="button" class="lnk" id="iRetry">Reintentar</button>':'Cargando perfiles…'}</p>`}
   else if(rolSel==='prom')h+=`<div class="bh" style="margin-top:24px"><h3>Elegí tu nombre</h3></div><div class="opts">${PF.prom.map(o=>opt(o,`VDR ${esc(o.id)}${o.mesa?' · '+esc(o.mesa):''} · ${o.n} PDV`)).join('')}</div>`;
   else if(rolSel==='sup')h+=`<div class="bh" style="margin-top:24px"><h3>Elegí tu mesa</h3></div><div class="opts">${PF.sup.map(o=>opt(o,`${o.nombre?'Supervisor '+esc(o.nombre)+' · ':''}${o.n} PDV · ${o.np} promotores`)).join('')}</div>`;
-  else if(rolSel==='jefe')h+=`<div class="bh" style="margin-top:24px"><h3>Elegí tu nombre</h3></div><div class="opts">${PF.jefe.map(o=>opt(o,`Todas las mesas · ${o.n} PDV`)).join('')}</div>`;
+  else if(rolSel==='jefe'||rolSel==='ana')h+=`<div class="bh" style="margin-top:24px"><h3>Elegí tu nombre</h3></div><div class="opts">${(rolSel==='ana'?PF.ana:PF.jefe).map(o=>opt(o,`Todas las mesas · ${o.n} PDV`)).join('')}</div>`;
   $('iList').innerHTML=h;
 }
 function fillSelects(){
+  $('fNeg').innerHTML='<option value="">Todas</option>'+(FIJOS?'<option>Bultos fijos</option>':'')+'<option>Bultos variables</option><option value="solo">Solo descuento en factura</option>';
   const cs=[...new Set(ALL.map(p=>p.can).filter(Boolean))].sort();
   $('fCan').innerHTML='<option value="">Todos</option>'+cs.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('');
   $('fTag').innerHTML='<option value="">Todos</option>'+TAGS.map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('');
@@ -635,6 +660,51 @@ async function fShare(){
   try{if(navigator.share){await navigator.share({title:'Contratos a cargar al Drive',text:t});return}}catch(e){if(e&&e.name==='AbortError')return}
   try{await navigator.clipboard.writeText(t);net('Lista copiada: pegala en WhatsApp o en un mail.')}
   catch(e){net('No se pudo copiar la lista en este dispositivo.')}
+}
+
+/* ---------- analista: control de datos y descarga a Excel ---------- */
+const EST_TXT={venc:'Vencido',v30:'Vence en 30 días',v90:'Vence en 31 a 90 días',vig:'Vigente',sin:'Sin negociación'};
+const KCH=[['Fechas distintas','Fechas distintas','am','El contrato del Drive y la negociación de Chess vencen con más de 60 días de diferencia.'],
+  ['Contrato vencido; negociación activa en Chess','Contrato vencido y Chess vigente','cr','Falta el contrato renovado o la negociación quedó vieja en Chess.'],
+  ['Contrato sin fecha de vencimiento','Contrato sin vencimiento','am','El contrato no dice hasta cuándo rige.'],
+  ['Coincide con Chess','Coinciden','','Contrato y Chess vencen con menos de 60 días de diferencia.']];
+const anul=p=>/anulad/i.test(p.mesa||'');
+const KDA=[['nvdr','Sin promotor',p=>p.vdr==null&&!anul(p),'am','No tienen VDR: no los ve ningún promotor.'],
+  ['anu','Anulados con negociación',p=>anul(p),'am','No están en el padrón o figuran anulados. Solo los ven el jefe y vos.'],
+  ['tmp','Temporada asignada',p=>p.asig&&/temporada/i.test(p.asig),'','VDR 998 asignado al promotor con más PDV de la localidad.'],
+  ['rea','Reasignados a mano',p=>p.asig&&!/temporada/i.test(p.asig),'','Cargados en REASIGNAR.'],
+  ['hb','Ya no están en Chess',p=>!!p.hb,'','Vencidos que desaparecieron de la plantilla (historial).'],
+  ['nneg','Negociación sin descuento ni bultos',p=>p.e!=='sin'&&!p.hb&&!p.nt.length,'am','Están en Chess pero sin descuento en factura ni bultos.'],
+  ['nvta','Sin compra en el período',p=>['v30','v90','vig'].includes(p.e)&&!p.hb&&!(p.bu>0),'am','Tienen negociación vigente y no compraron nada en el período.'],
+  ['ncan','Sin canal',p=>!p.can&&!anul(p),'','El subcanal no está en CANALES.']];
+let kSel='';
+function rControl(){
+  const B=base();
+  $('kSub').textContent=`${scope()} · datos al ${META.actualizado?fD(String(META.actualizado).slice(0,10)):'—'}${META.histDesde?' · historial desde el '+fD(META.histDesde):''}`;
+  const av=META.avisos||[];
+  $('kAv').innerHTML=av.length?`<ul class="avs">${av.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'<p class="empty">La última actualización no dejó avisos.</p>';
+  $('kChess').innerHTML=KCH.map(([k,t,c])=>{const n=B.filter(p=>p.ctrl===k).length;return `<button type="button" class="${n?c:''}" data-k="ch:${esc(k)}"${kSel==='ch:'+k?' aria-pressed="true"':''}><b>${n}</b><span>${esc(t)}</span></button>`}).join('')
+    +`<button type="button" data-k="ch:" ${kSel==='ch:'?'aria-pressed="true"':''}><b>${B.filter(p=>!p.nct&&p.e!=='sin'&&!p.hb).length}</b><span>Con negociación y sin contrato</span></button>`;
+  $('kDat').innerHTML=KDA.map(([k,t,f,c])=>{const n=B.filter(f).length;return `<button type="button" class="${n?c:''}" data-k="d:${k}"${kSel==='d:'+k?' aria-pressed="true"':''}><b>${n}</b><span>${esc(t)}</span></button>`}).join('');
+  let L=null,tit='',dsc='';
+  if(kSel.startsWith('ch:')){const k=kSel.slice(3),x=KCH.find(z=>z[0]===k);L=k?B.filter(p=>p.ctrl===k):B.filter(p=>!p.nct&&p.e!=='sin'&&!p.hb);tit=x?x[1]:'Con negociación y sin contrato';dsc=x?x[3]:'Tienen negociación en Chess y ningún documento en el Drive.'}
+  else if(kSel.startsWith('d:')){const x=KDA.find(z=>z[0]===kSel.slice(2));if(x){L=B.filter(x[2]);tit=x[1];dsc=x[4]}}
+  $('kList').innerHTML=L?`<div class="grp" id="kSel"><div class="bh"><h3>${esc(tit)}</h3><span class="mut">${L.length} PDV · <button type="button" class="lnk" id="kCsvSel">Descargar Excel</button></span></div><p class="mut" style="margin:4px 0 0;font-size:14px">${esc(dsc)}</p>${L.sort((a,b)=>(a.d??1e9)-(b.d??1e9)).slice(0,300).map(p=>row(p,true)).join('')||'<p class="empty">Ninguno.</p>'}</div>`
+    :'<p class="mut" style="margin-top:12px">Tocá un recuadro para ver la lista de PDV.</p>';
+  $('kList')._L=L;$('kList')._t=tit;
+}
+function csvDe(L,nombre){
+  const n=x=>x==null||x===''?'':String(Math.round(x*100)/100).replace('.',',');
+  const q=x=>{x=x==null?'':String(x);return /[;"\n]/.test(x)?'"'+x.replace(/"/g,'""')+'"':x};
+  const H=['Código','Fantasía','Razón social','Mesa','Supervisor','VDR','Promotor','Localidad','Canal','Subcanal','Polo','Estado','Inicio Chess','Vence Chess','Días para vencer','Ya no está en Chess','Descuentos en factura','Bultos fijos','Bultos variables (%)','Bultos '+PER,'Importe neto','Contrato principal','Vence contrato','Chess contra contrato','Falta en el Drive','Pendiente'];
+  const rows=L.map(p=>{const m=p.cts[p.mi??0]||null;
+    return [p.c,p.n||'',p.r||'',p.mesa||'',p.sup||'',p.vdr??'',p.vdr!=null?vName(p.vdr):'',p.loc||'',p.can||'',p.sub||'',p.polo?'SI':'NO',EST_TXT[p.e]||'',fD(p.ini),fD(p.ven),p.d??'',p.hb?'SI':'',
+      (p.dsc||[]).map(x=>`${x[0]} ${String(x[1]).replace('.',',')}%`).join(' · '),n(p.fij.length?sum(p.fij,'f'):p.bf||0),p.var.map(x=>`${x[0]} ${String(x[1]).replace('.',',')}%`).join(' · '),
+      n(p.bu||0),n(p.inet||0),m?m.tipo||'':'',m?fD(m.vc):'',p.ctrl||'',p.flt?p.flt.txt:'',(p.pend||[]).map(x=>`${x.est}${x.com?': '+x.com:''}`).join(' · ')]});
+  const txt='\ufeff'+[H,...rows].map(r=>r.map(q).join(';')).join('\r\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv;charset=utf-8'}));
+  a.download=`${nombre} ${T.toISOString().slice(0,10)}.csv`.replace(/[^\w .-]/g,'');document.body.appendChild(a);a.click();
+  setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);net(`Se descargó ${a.download} (${L.length} PDV). Se abre con Excel.`);
 }
 
 /* ---------- ficha ---------- */
@@ -799,17 +869,17 @@ function closeDet(){if(!$('det').hidden){$('det').hidden=true;document.body.styl
 
 /* ---------- navegación ---------- */
 function render(){
-  const v=!S.perfil?'inicio':['inicio','resumen','vencimientos','clientes'].includes(lastView)||(lastView==='faltan'&&!isProm())?lastView:'resumen';
+  const v=!S.perfil?'inicio':['inicio','resumen','vencimientos','clientes'].includes(lastView)||(lastView==='faltan'&&!isProm())||(lastView==='control'&&isAna())?lastView:'resumen';
   lastView=v;header();
   document.querySelectorAll('.view').forEach(s=>s.hidden=s.id!=='v-'+v);
   document.querySelectorAll('.tabs a').forEach(a=>{if(a.dataset.v===v){a.setAttribute('aria-current','page');const w=a.parentNode;if(a.offsetLeft+a.offsetWidth>w.scrollLeft+w.clientWidth||a.offsetLeft<w.scrollLeft)w.scrollLeft=a.offsetLeft-16}else a.removeAttribute('aria-current')});
-  if(v==='inicio')rInicio();else if(v==='resumen')rResumen();else if(v==='vencimientos')rVenc();else if(v==='faltan')rFaltan();else rCli();
+  if(v==='inicio')rInicio();else if(v==='resumen')rResumen();else if(v==='vencimientos')rVenc();else if(v==='faltan')rFaltan();else if(v==='control')rControl();else rCli();
 }
 function route(){
   const h=location.hash.slice(1),m=h.match(/^pdv-(\d+)$/);
   if(m){if(!S.perfil){lastView='inicio';render();return}render();openDet(+m[1]);return}
   closeDet();
-  lastView=['inicio','resumen','vencimientos','clientes','faltan'].includes(h)?h:'resumen';
+  lastView=['inicio','resumen','vencimientos','clientes','faltan','control'].includes(h)?h:'resumen';
   if(lastView==='inicio'){rolSel=S.perfil?'':rolSel;sel=null}
   render();
 }
@@ -824,7 +894,7 @@ function bind(){
   $('fMesa').onchange=e=>{S.mesa=e.target.value;S.vdr='';fillVdr();LIM=60;render()};
   $('iList').onclick=e=>{if(e.target.id==='iRetry'){pfErr='';rInicio();loadPerfiles();return}
     const a=e.target.closest('[data-pid]');if(!a)return;
-    const L=rolSel==='prom'?PF.prom:rolSel==='sup'?PF.sup:PF.jefe,o=L.find(x=>x.id===a.dataset.pid);if(!o)return;
+    const L=rolSel==='prom'?PF.prom:rolSel==='sup'?PF.sup:rolSel==='ana'?PF.ana:PF.jefe,o=L.find(x=>x.id===a.dataset.pid);if(!o)return;
     sel={rol:rolSel,id:o.id,nombre:o.nombre};rInicio();$('iForm')?.scrollIntoView({block:'center'});$('iPw')?.focus({preventScroll:true})};
   $('iList').addEventListener('submit',async e=>{e.preventDefault();if(busy||!sel)return;
     const pw=$('iPw').value;if(!pw.trim()){$('iErr').textContent='Ingresá tu clave. Si es la primera vez, es tu celular con la característica.';return}
@@ -844,6 +914,11 @@ function bind(){
   $('cMore').onclick=()=>{LIM+=60;rCli()};
   $('rPoloAll').onclick=()=>goFilter({polo:true,sort:'bu'});
   $('fShare').onclick=fShare;
+  $('cCsv').onclick=()=>csvDe(filtered(),'Clientes filtrados');
+  $('kCsv').onclick=()=>csvDe(base(),'Negociaciones PDV');
+  $('v-control').addEventListener('click',e=>{const b=e.target.closest('[data-k]');
+    if(b){kSel=kSel===b.dataset.k?'':b.dataset.k;rControl();if(kSel)$('kSel')?.scrollIntoView({behavior:'smooth',block:'start'});return}
+    if(e.target.id==='kCsvSel'){const L=$('kList')._L;if(L)csvDe(L,$('kList')._t||'Control')}});
   $('fKpi').onclick=e=>{const b=e.target.closest('[data-fg]');if(!b)return;const g=$('fg-'+b.dataset.fg);if(g)g.scrollIntoView({behavior:'smooth',block:'start'})};
   document.querySelector('main').addEventListener('click',e=>{
     const b=e.target.closest('[data-c]');if(b){location.hash='pdv-'+b.dataset.c;return}

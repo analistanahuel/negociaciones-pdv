@@ -44,6 +44,7 @@ function onOpen() {
     .addItem('Actualizar datos de la app', 'actualizarApp')
     .addItem('Ver cuántos PDV ve cada perfil', 'probar')
     .addItem('Resetear la clave de alguien', 'resetearClave')
+    .addItem('Poner una clave a alguien', 'ponerClave')
     .addToUi();
 }
 
@@ -72,6 +73,7 @@ function probar() {
   P.prom.forEach(function (p) { l.push('Promotor ' + p.nombre + ' (VDR ' + p.id + '): ' + p.n + ' PDV'); });
   P.sup.forEach(function (s) { l.push('Supervisor ' + s.nombre + ' (' + s.id + '): ' + s.n + ' PDV'); });
   P.jefe.forEach(function (j) { l.push('Jefe ' + j.nombre + ': ' + j.n + ' PDV'); });
+  (P.ana || []).forEach(function (j) { l.push('Analista ' + j.nombre + ': ' + j.n + ' PDV'); });
   Logger.log(l.join('\n'));
   try { SpreadsheetApp.getUi().alert(l.join('\n')); } catch (e) {}
 }
@@ -173,7 +175,7 @@ function validarClave_(c, u) {
 function resetearClave() {
   var ui = SpreadsheetApp.getUi(), l = usuarios_(leerTabla_(HOJAS.USR));
   var txt = l.map(function (u, i) {
-    return (i + 1) + '. ' + u.nombre + (u.rol === 'prom' ? ' (VDR ' + u.id + ')' : u.rol === 'sup' ? ' (supervisor ' + u.id + ')' : ' (jefe)') +
+    return (i + 1) + '. ' + u.nombre + etiquetaRol_(u) +
       (claveGuardada_(u) ? ' · tiene clave propia' : ' · todavía entra con el celular');
   }).join('\n');
   var r = ui.prompt('Resetear la clave de alguien', 'Escribí el número de la persona. Va a volver a entrar con su celular y tendrá que elegir una clave nueva.\n\n' + txt, ui.ButtonSet.OK_CANCEL);
@@ -182,6 +184,25 @@ function resetearClave() {
   if (!u) { ui.alert('No encontré ese número.'); return; }
   PropertiesService.getScriptProperties().deleteProperty(claveKey_(u));
   ui.alert('Listo', 'Se borró la clave de ' + u.nombre + '. La próxima vez entra con su celular y elige una nueva.', ui.ButtonSet.OK);
+}
+
+function etiquetaRol_(u) { return u.rol === 'prom' ? ' (VDR ' + u.id + ')' : u.rol === 'sup' ? ' (supervisor ' + u.id + ')' : u.rol === 'ana' ? ' (analista)' : ' (jefe)'; }
+
+/** Pone la clave de una persona desde la planilla (sirve para quien no entra con celular, como el analista). */
+function ponerClave() {
+  var ui = SpreadsheetApp.getUi(), l = usuarios_(leerTabla_(HOJAS.USR));
+  var txt = l.map(function (u, i) { return (i + 1) + '. ' + u.nombre + etiquetaRol_(u); }).join('\n');
+  var r = ui.prompt('Poner una clave', 'Escribí el número de la persona:\n\n' + txt, ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return;
+  var u = l[parseInt(r.getResponseText(), 10) - 1];
+  if (!u) { ui.alert('No encontré ese número.'); return; }
+  var r2 = ui.prompt('Clave de ' + u.nombre, 'Escribí la clave (mínimo 6 caracteres). Se guarda cifrada: nadie la puede ver después.', ui.ButtonSet.OK_CANCEL);
+  if (r2.getSelectedButton() !== ui.Button.OK) return;
+  var nueva = String(r2.getResponseText() || ''), err = validarClave_(nueva, u);
+  if (err) { ui.alert(err); return; }
+  var salt = Utilities.getUuid().replace(/-/g, '');
+  PropertiesService.getScriptProperties().setProperty(claveKey_(u), salt + ':' + hashClave_(nueva, salt));
+  ui.alert('Listo', u.nombre + ' ya puede entrar a la app con esa clave.', ui.ButtonSet.OK);
 }
 
 function datos_(token) {
@@ -441,6 +462,7 @@ function rolDe_(perfil) {
   if (p.indexOf('promotor') === 0) return 'prom';
   if (p.indexOf('supervisor') === 0) return 'sup';
   if (p.indexOf('jefe') === 0) return 'jefe';
+  if (p.indexOf('analista') === 0) return 'ana';
   return null;
 }
 
@@ -760,7 +782,7 @@ function construir_(T, fd, hoy) {
   var mesBul = mb ? mb.mes : (M.length ? (parcial ? M[M.length - 2] : M[M.length - 1]) || null : null);
   return {
     meta: { meses: M, parcial: parcial, fuente: txt_(cfg['fuente']), nota: txt_(cfg['nota de cobertura']), actualizado: hoy,
-      mesBul: mesBul, sc: hayScTab, histDesde: histDesde },
+      mesBul: mesBul, sc: hayScTab, histDesde: histDesde, avisos: avisos.slice(0, 40) },
     pdv: pdv, avisos: avisos, hist: hist
   };
 }
@@ -772,7 +794,7 @@ function etiquetas_(USR) {
 }
 
 function listarPerfiles_(USR, D) {
-  var out = { ok: true, prom: [], sup: [], jefe: [], vdr: etiquetas_(USR), meta: D.meta };
+  var out = { ok: true, prom: [], sup: [], jefe: [], ana: [], vdr: etiquetas_(USR), meta: D.meta };
   usuarios_(USR).forEach(function (u) {
     if (u.rol === 'prom') {
       var mine = D.pdv.filter(function (p) { return String(p.vdr) === u.id; }), cnt = {};
@@ -784,6 +806,8 @@ function listarPerfiles_(USR, D) {
       out.sup.push({ id: u.id, nombre: u.nombre, n: a.length, np: Object.keys(vs).length });
     } else if (u.rol === 'jefe') {
       out.jefe.push({ id: u.id, nombre: u.nombre, n: D.pdv.length });
+    } else if (u.rol === 'ana') {
+      out.ana.push({ id: u.id, nombre: u.nombre, n: D.pdv.length });
     }
   });
   out.prom.sort(function (a, b) { return Number(a.id) - Number(b.id); });
