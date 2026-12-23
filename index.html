@@ -439,7 +439,7 @@ function header(){
   $('who').hidden=!P;$('ctl').hidden=!on;$('tabs').hidden=!on;
   if(!P)return;
   $('whoTxt').innerHTML=P.rol==='prom'?`Promotor: <b>${esc(P.nombre||'VDR '+P.id)}</b> · VDR ${esc(P.id)}${mesaOf(P.id)?' · '+esc(mesaOf(P.id)):''}`:P.rol==='jefe'?`Jefe de ventas · <b>${esc(P.nombre)}</b> · todas las mesas`:P.rol==='ana'?`Analista · <b>${esc(P.nombre)}</b> · todas las mesas`:`Supervisor · <b>Mesa ${esc(P.id)}</b>${P.nombre?' · '+esc(P.nombre):''}`;
-  $('lVdr').hidden=P.rol==='prom';$('lMesa').hidden=!todo(P.rol);$('tFal').hidden=P.rol==='prom';$('tCtl').hidden=P.rol!=='ana';$('cCsv').hidden=P.rol!=='ana';
+  $('lVdr').hidden=P.rol==='prom';$('lMesa').hidden=!todo(P.rol);$('tFal').hidden=P.rol==='prom';$('tCtl').hidden=P.rol!=='ana';$('cCsv').hidden=P.rol!=='ana'&&P.rol!=='sup';
   $('ctl').classList.toggle('sup',P.rol==='sup');$('ctl').classList.toggle('jefe',todo(P.rol));
 }
 /* ---------- inicio y acceso ---------- */
@@ -744,11 +744,11 @@ function libro(L){
   const dv=[];L.forEach(p=>{const g=new Map();(p.dsc||[]).forEach(([n,v])=>g.set(n,[v,'']));p.var.forEach(([n,v])=>g.set(n,[(g.get(n)||[''])[0],v]));
     g.forEach(([d,v],n)=>dv.push([...id(p),p.can||'',p.sub||'',EST_TXT[p.e]||'',xD(p.ven),p.hb?'SI':'',n,CATX[catGrupo(n)],d,v]))});
   H.push({nombre:'Descuentos y variables',cols:[...idC,['Canal',8],['Subcanal',20],['Estado',16],['Vence Chess',12],['Ya no está en Chess',9],['Grupo',34],['Categoría',15],['Descuento en factura (%)',12],['Bultos variables (%)',12]],rows:dv});
-  const bf=[];L.forEach(p=>(p.bsc||[]).filter(x=>x.f>0).forEach(x=>bf.push([...id(p),p.can||'',p.sub||'',EST_TXT[p.e]||'',xD(p.ven),x.g,CATX[catGrupo(x.g)],x.f,x.p||'',x.v??'',x.bv??'',x.t??''])));
+  if(FIJOS){const bf=[];L.forEach(p=>(p.bsc||[]).filter(x=>x.f>0).forEach(x=>bf.push([...id(p),p.can||'',p.sub||'',EST_TXT[p.e]||'',xD(p.ven),x.g,CATX[catGrupo(x.g)],x.f,x.p||'',x.v??'',x.bv??'',x.t??''])));
   H.push({nombre:'Bultos fijos',cols:[...idC,['Canal',8],['Subcanal',20],['Estado',16],['Vence Chess',12],['Grupo',34],['Categoría',15],['Bultos fijos',9],['Variables (%)',9],['Bultos venta'+(mb?' '+mb:''),11],['Bultos de retorno',10],['Total a pagar',10]],rows:bf});
   if(META.sc){const sp=[];let ml='';L.forEach(p=>{const z=scPend(p);if(!z)return;if(z.i>=0)ml=scMesLbl(z.i);
       (z.cats&&z.cats.length?z.cats:[{k:'',t:z.t,e:z.e,q:z.q}]).forEach(c=>sp.push([...id(p),EST_TXT[p.e]||'',c.k?CATX[c.k]:'Total',c.t,c.e,c.q]))});
-    H.push({nombre:'Sin cargo por entregar',cols:[...idC,['Estado',16],['Categoría',15],['A pagar (liquidación '+mb+')',14],['Entregado en '+(ml||'el mes siguiente'),12],['Quedan',9]],rows:sp})}
+    H.push({nombre:'Sin cargo por entregar',cols:[...idC,['Estado',16],['Categoría',15],['A pagar (liquidación '+mb+')',14],['Entregado en '+(ml||'el mes siguiente'),12],['Quedan',9]],rows:sp})}}  // bultos fijos y sin cargo: solo el analista
   const mc=[];L.forEach(p=>{const cts=p.cts||[],mi=p.mi??0;[...cts.keys()].sort((a,b)=>(a!==mi)-(b!==mi)||String(cts[b].fa||'').localeCompare(String(cts[a].fa||''))).forEach(i=>{const c=cts[i];
     mc.push([...id(p),EST_TXT[p.e]||'',xD(p.ven),i===mi?'SI':'NO',c.tipo||'',xD(c.fa)||c.ftxt||'',xD(c.vc),c.dur||'',c.mot||'',c.cp||'',c.vif||'',c.ung||'',c.nota||'',c.car||'',c.url?{url:c.url,t:'Abrir'}:''])})});
   H.push({nombre:'Motivos y contraprestaciones',cols:[...idC,['Estado Chess',16],['Vence Chess',12],['Principal',8],['Tipo de documento',34],['Fecha del acuerdo',12],['Vence según el documento',12],['Duración',14],['Lo que se le pide al PDV',60],['Compromiso del cliente',60],['Lo que da Vifood',60],['Compromiso UNG',40],['Nota',40],['Carpeta del Drive',40],['Contrato',8]],rows:mc});
