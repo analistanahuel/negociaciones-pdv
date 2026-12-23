@@ -1,18 +1,25 @@
 /**
  * Negociaciones PDV — planilla de datos + API de la app.
  *
- * Va pegado en Extensiones > Apps Script de la planilla "Negociaciones_PDV_datos".
+ * Va pegado en Extensiones > Apps Script de la planilla "Negociaciones PDV (datos de la app)".
  *
- * CADA MES (vos):
- *   1. Pegá las bases en sus pestañas, tal cual salen de tu Mapeo General:
- *        NEGOCIACIONES, BULTOS, PADRON  -> como están
- *        VENTA                          -> la tabla dinámica de la venta (ver pestaña LEEME)
- *        SIN CARGO                      -> la misma tabla dinámica de la venta, filtrada por Bonific = 1 (100%)
- *   2. Menú "Negociaciones PDV" > "Actualizar datos de la app".
- *   La app toma los datos nuevos la próxima vez que cada uno la abre.
+ * CADA VEZ QUE ACTUALIZÁS (vos):
+ *   1. Menú "Negociaciones PDV" > "Vaciar las bases para pegar las nuevas".
+ *   2. Pegá en A1 de cada pestaña, tal cual salen de Chess (no hace falta agregar columnas):
+ *        NEGOCIACIONES  <- plantilla de negociaciones de Chess, hoja "Negociaciones" completa
+ *        PADRON         <- padrón de clientes de Chess
+ *        BULTOS         <- liquidación de bultos de Chess
+ *        VENTA          <- la tabla dinámica de la venta (ver pestaña LEEME)
+ *        SIN CARGO      <- la misma tabla dinámica, filtrada por Bonific = 1 (100%)
+ *   3. Menú "Negociaciones PDV" > "Actualizar datos de la app".
+ *   La app toma los datos nuevos la próxima vez que cada uno la abre o toca Actualizar.
  *
- * A MANO (cuando cambie algo): CONTRATOS, PENDIENTES, POLO, MESAS, REASIGNAR, USUARIOS, CONFIG.
- * La pestaña APP la arma el script: no la edites.
+ * El vendedor sale de la ruta del cliente (padrón), el supervisor de VENDEDORES y el canal de CANALES.
+ * HISTORIAL guarda cada negociación que pasó por Chess: lo que se vence y desaparece de la plantilla
+ * sigue en la app como "ya no está en Chess" (12 meses, o lo que diga CONFIG "Meses de historial").
+ *
+ * A MANO (cuando cambie algo): CONTRATOS, PENDIENTES, POLO, MESAS, VENDEDORES, CANALES, REASIGNAR, USUARIOS, CONFIG.
+ * Las pestañas APP e HISTORIAL las arma el script: no las edites.
  *
  * Implementar una vez: Implementar > Nueva implementación > Aplicación web
  *   Ejecutar como: Yo · Quién tiene acceso: Cualquier usuario
@@ -21,8 +28,9 @@
 var HOJAS = {
   NEG: 'NEGOCIACIONES', BUL: 'BULTOS', PAD: 'PADRON', VEN: 'VENTA', SC: 'SIN CARGO',
   CON: 'CONTRATOS', PEN: 'PENDIENTES', POLO: 'POLO', MESAS: 'MESAS', REA: 'REASIGNAR',
-  USR: 'USUARIOS', CFG: 'CONFIG', APP: 'APP'
+  USR: 'USUARIOS', CFG: 'CONFIG', APP: 'APP', HIS: 'HISTORIAL', VEND: 'VENDEDORES', CAN: 'CANALES'
 };
+var HIS_COLS = ['Cod cliente', 'Razón social', 'Fantasía', 'VDR', 'Mesa', 'Fecha inicio', 'Fecha fin', 'Descuentos', 'Bultos variables', 'Primera vez visto', 'Última vez visto'];
 var TOKEN_DIAS = 60;   // la sesión dura 60 días en el celular
 var MAX_FALLOS = 5;    // intentos fallidos antes de bloquear 15 minutos
 var MAX_MESES = 12;    // meses de venta que muestra la app
@@ -32,6 +40,7 @@ var COINCIDE_DIAS = 60; // contrato y Chess "coinciden" si vencen con menos de 6
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Negociaciones PDV')
+    .addItem('Vaciar las bases para pegar las nuevas', 'vaciarBases')
     .addItem('Actualizar datos de la app', 'actualizarApp')
     .addItem('Ver cuántos PDV ve cada perfil', 'probar')
     .addItem('Resetear la clave de alguien', 'resetearClave')
@@ -44,6 +53,17 @@ function actualizarApp() {
   var msg = 'Listo: ' + r.pdv + ' PDV con negociación · venta ' + r.meses + (r.avisos.length ? '\n\nRevisar:\n- ' + r.avisos.join('\n- ') : '');
   try { SpreadsheetApp.getUi().alert('Datos de la app actualizados', msg, SpreadsheetApp.getUi().ButtonSet.OK); }
   catch (e) { ss.toast(msg, 'Negociaciones PDV', 10); }
+}
+
+/** Borra el contenido de las 5 bases (no toca contratos, usuarios ni historial) para pegar las nuevas en A1. */
+function vaciarBases() {
+  var ui = SpreadsheetApp.getUi(), ss = SpreadsheetApp.getActiveSpreadsheet();
+  var l = [HOJAS.NEG, HOJAS.PAD, HOJAS.BUL, HOJAS.VEN, HOJAS.SC];
+  var r = ui.alert('Vaciar las bases', 'Se borra el contenido de ' + l.join(', ') + ' para pegar las bases nuevas.\n' +
+    'No se tocan CONTRATOS, USUARIOS, HISTORIAL ni la app (sigue mostrando los datos anteriores hasta que actualices).\n\n¿Seguimos?', ui.ButtonSet.YES_NO);
+  if (r !== ui.Button.YES) return;
+  l.forEach(function (n) { var sh = ss.getSheetByName(n) || ss.insertSheet(n); sh.clearContents(); });
+  ui.alert('Listo', 'Ahora pegá cada base en la celda A1 de su pestaña y después usá "Actualizar datos de la app".', ui.ButtonSet.OK);
 }
 
 function probar() {
@@ -195,7 +215,8 @@ function procesar_() {
     NEG: leerTabla_(HOJAS.NEG), BUL: leerTabla_(HOJAS.BUL, true), PAD: leerTabla_(HOJAS.PAD, true),
     VEN: leerTabla_(HOJAS.VEN, true), SC: leerTabla_(HOJAS.SC, true), CON: leerTabla_(HOJAS.CON, true), PEN: leerTabla_(HOJAS.PEN, true),
     POLO: leerTabla_(HOJAS.POLO, true), MESAS: leerTabla_(HOJAS.MESAS, true), REA: leerTabla_(HOJAS.REA, true),
-    USR: leerTabla_(HOJAS.USR), CFG: leerTabla_(HOJAS.CFG, true)
+    USR: leerTabla_(HOJAS.USR), CFG: leerTabla_(HOJAS.CFG, true), HIS: leerTabla_(HOJAS.HIS, true),
+    VEND: leerTabla_(HOJAS.VEND, true), CAN: leerTabla_(HOJAS.CAN, true)
   };
   var fd = fmtFecha_();
   var D = construir_(T, fd, fd(new Date(), 'yyyy-MM-dd'));
@@ -205,10 +226,23 @@ function procesar_() {
     return [p.c, p.vdr == null ? '' : p.vdr, p.mesa || '', JSON.stringify(p)];
   }));
   sh.getRange(1, 1, rows.length, 4).setValues(rows);
+  if (D.hist) {  // historial de negociaciones (una fila por cliente y período)
+    var hs = ss.getSheetByName(HOJAS.HIS) || ss.insertSheet(HOJAS.HIS);
+    hs.clearContents();
+    var hv = [HIS_COLS].concat(D.hist.map(function (h) {
+      return [h.c, h.r || '', h.n || '', h.vdr == null ? '' : h.vdr, h.mesa || '', aFecha_(h.ini), aFecha_(h.fin), h.dsc || '', h.bvar || '', aFecha_(h.pri), aFecha_(h.ult)];
+    }));
+    hs.getRange(1, 1, hv.length, HIS_COLS.length).setValues(hv);
+    hs.getRange(2, 6, Math.max(hv.length - 1, 1), 2).setNumberFormat('dd/mm/yyyy');
+    hs.getRange(2, 10, Math.max(hv.length - 1, 1), 2).setNumberFormat('dd/mm/yyyy');
+    hs.setFrozenRows(1);
+  }
   PropertiesService.getScriptProperties().setProperty('META', JSON.stringify(D.meta));
   CacheService.getScriptCache().remove('perfiles');
   return { pdv: D.pdv.length, meses: etiquetaMeses_(D.meta.meses), avisos: D.avisos };
 }
+
+function aFecha_(s) { if (!s) return ''; var p = String(s).split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); }
 
 function leerApp_() {
   var sh = hoja_(HOJAS.APP), meta = PropertiesService.getScriptProperties().getProperty('META');
@@ -222,6 +256,32 @@ function leerApp_() {
 var MESES_ = { ENE: 1, FEB: 2, MAR: 3, ABR: 4, MAY: 5, JUN: 6, JUL: 7, AGO: 8, SEP: 9, OCT: 10, NOV: 11, DIC: 12 };
 var MES_TXT_ = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 var MESAS_DEF_ = { 'AG': 'AG', 'GONZALEZ': 'Carlos Paz', 'BONO': 'Río 3', 'TEMPORADA': 'Temporada', 'BADESSO': 'Sup. Badesso (sin mesa)' };
+// supervisor de cada vendedor según su superior en Chess (si no está en la pestaña VENDEDORES)
+var SUP_CODIGO_ = { 100: 'GONZALEZ', 200: 'BONO', 300: 'AG', 500: 'BADESSO' };
+
+/** Canal según el subcanal del padrón, si no está en la pestaña CANALES. */
+function canalRegla_(sub) {
+  var u = String(sub || '').toUpperCase();
+  if (!u) return null;
+  if (/CADENITA/.test(u)) return 'Cadenitas';
+  if (/^AUTOSERV|^ALMACEN AUTOSERV/.test(u)) return 'AS';
+  if (/^KIOSCO|^ALMACEN|^OTROS K\+T/.test(u)) return 'K+T';
+  return 'REF';
+}
+
+/** "GRUPO A 25% · GRUPO B 20%" <-> [['GRUPO A',25],['GRUPO B',20]] */
+function listaATexto_(l) { return (l || []).map(function (x) { return x[0] + ' ' + String(x[1]).replace('.', ',') + '%'; }).join(' · '); }
+function textoALista_(s) {
+  s = txt_(s);
+  if (!s) return [];
+  return s.split(/\s*[·|]\s*/).map(function (x) {
+    var m = x.match(/^(.*?)\s+(-?\d+(?:[.,]\d+)?)\s*%$/);
+    return m ? [m[1].trim(), Number(m[2].replace(',', '.'))] : null;
+  }).filter(Boolean);
+}
+function sumarDias_(iso, n) { var d = aFechaPura_(iso); d.setDate(d.getDate() + n); return isoDe_(d); }
+function aFechaPura_(iso) { var p = String(iso).split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); }
+function isoDe_(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
 
 var TAGS_ = [
   ['Exclusividad', /EXCLUSIV/],
@@ -432,8 +492,24 @@ function construir_(T, fd, hoy) {
   // ---- bultos ----
   var BUL = agrupar_(T.BUL, ['Cliente']);
   // ---- padrón ----
-  var PAD = {};
-  T.PAD.forEach(function (o) { var c = num_(col_(o, ['Cliente'])); if (c != null && !PAD[c]) PAD[c] = o; });
+  var PAD = {}, rutaCnt = {};
+  T.PAD.forEach(function (o) {
+    var c = num_(col_(o, ['Cliente'])); if (c != null && !PAD[c]) PAD[c] = o;
+    var ru = num_(col_(o, ['Fuerza de venta 1 Ruta de venta'])), pc = num_(col_(o, ['Fuerza de venta 1 Personal comercial']));
+    if (ru != null && pc != null) { rutaCnt[ru] = rutaCnt[ru] || {}; rutaCnt[ru][pc] = (rutaCnt[ru][pc] || 0) + 1; }
+  });
+  var RUTA = {};  // ruta de venta -> vendedor (el que más clientes tiene en esa ruta según el padrón)
+  for (var ru in rutaCnt) RUTA[ru] = Number(masFrecuente_(rutaCnt[ru]));
+  var VEND = {};  // vendedor -> supervisor (pestaña VENDEDORES)
+  (T.VEND || []).forEach(function (o) {
+    var v = num_(col_(o, ['VDR', 'Código', 'Codigo'])), sp = txt_(col_(o, ['Supervisor']));
+    if (v == null) return;
+    if (!sp) { var sc = num_(col_(o, ['Superior'])); sp = sc != null ? SUP_CODIGO_[sc] : null; }
+    if (sp) VEND[v] = String(sp).toUpperCase();
+  });
+  var CANM = {};  // subcanal -> canal (pestaña CANALES)
+  (T.CAN || []).forEach(function (o) { var sb = norm_(txt_(col_(o, ['Subcanal']))), cn = txt_(col_(o, ['Canal'])); if (sb && cn) CANM[sb] = cn; });
+  var hayPad = T.PAD.length > 0, sinPad = 0;
   // ---- polo ----
   var POLO = {};
   T.POLO.forEach(function (o) {
@@ -516,9 +592,55 @@ function construir_(T, fd, hoy) {
       mes: txt_(col_(o, ['Mes / año'])), url: txt_(col_(o, ['Link'])) });
   });
 
-  // ---- universo: clientes con negociación + clientes con contrato o contrato pendiente ----
+  // ---- historial: cada negociación (cliente + período) que pasó por Chess ----
+  var cfg0 = {};
+  T.CFG.forEach(function (o) { var k = norm_(col_(o, ['Clave'])); if (k) cfg0[k] = col_(o, ['Valor']); });
+  var mesesHist = num_(cfg0['meses de historial']); if (mesesHist == null) mesesHist = 12;
+  var H = {}, hkey = function (h) { return h.c + '|' + h.ini + '|' + h.fin; };
+  (T.HIS || []).forEach(function (o) {
+    var h = { c: num_(col_(o, ['Cod cliente'])), r: txt_(col_(o, ['Razón social'])), n: txt_(col_(o, ['Fantasía'])),
+      vdr: num_(col_(o, ['VDR'])), mesa: txt_(col_(o, ['Mesa'])), ini: fecha_(col_(o, ['Fecha inicio']), fd), fin: fecha_(col_(o, ['Fecha fin']), fd),
+      dsc: textoALista_(col_(o, ['Descuentos'])), bvar: textoALista_(col_(o, ['Bultos variables'])),
+      pri: fecha_(col_(o, ['Primera vez visto']), fd), ult: fecha_(col_(o, ['Última vez visto']), fd) };
+    if (h.c != null && h.fin) H[hkey(h)] = h;
+  });
+  var hAntes = {}; for (var hk in H) hAntes[H[hk].c] = 1;
+  var nHAntes = Object.keys(hAntes).length, nNeg = Object.keys(NEG).length;
+  // si la base nueva vino incompleta (menos de la mitad de los clientes), no se toca el historial
+  var histOk = !nHAntes || nNeg >= nHAntes * 0.5;
+  if (!histOk) avisos.push('NEGOCIACIONES tiene ' + nNeg + ' clientes y el historial ' + nHAntes + ': parece incompleta, el historial no se actualizó.');
+  if (histOk) Object.keys(NEG).forEach(function (c) {
+    var neg = NEG[c], ini = null, fin = null;
+    neg.forEach(function (o) {
+      var a = fecha_(col_(o, ['Fecha inicio']), fd), b = fecha_(col_(o, ['Fecha fin']), fd);
+      if (a && (!ini || a < ini)) ini = a;
+      if (b && (!fin || b > fin)) fin = b;
+    });
+    if (!fin) return;
+    var n0 = neg[0], pad = PAD[c] || {}, k = c + '|' + ini + '|' + fin, h = H[k] || (H[k] = { c: Number(c), ini: ini, fin: fin, pri: hoy });
+    h.r = txt_(col_(n0, ['Descripcion Cliente'])) || h.r;
+    h.n = (Object.prototype.hasOwnProperty.call(n0, 'nombre contacto') ? null : txt_(col_(n0, ['Contacto', 'FANTASIA']))) || txt_(col_(pad, ['Nombre de fantasia'])) || h.n;
+    h.dsc = pctLista_(neg, ['Descripción'], ['Bonif. parc. cond. (%)']);
+    h.bvar = pctLista_(neg, ['Descripción'], ['Bultos variables (%)']);
+    h.ult = hoy;
+    h.nuevo = 1;  // vdr y mesa se completan abajo con lo que se calcula para la app
+  });
+  var histDesde = null;
+  for (var hk0 in H) if (H[hk0].pri && (!histDesde || H[hk0].pri < histDesde)) histDesde = H[hk0].pri;
+  var HC = {}, HU = {}, limite = sumarDias_(hoy, -Math.round(mesesHist * 30.4));
+  Object.keys(H).map(function (k) { return H[k]; }).sort(function (a, b) { return a.c - b.c || (a.ini < b.ini ? 1 : -1); })
+    .forEach(function (h) { (HC[h.c] = HC[h.c] || []).push(h); });
+  for (var hc in HC) {
+    if (NEG[hc] || !histOk) continue;
+    // la última negociación vista de un cliente que ya no está en la plantilla de Chess
+    var u = HC[hc].slice().sort(function (a, b) { return (a.ult < b.ult ? 1 : a.ult > b.ult ? -1 : (a.fin < b.fin ? 1 : -1)); })[0];
+    if (u.fin >= limite || u.ult >= limite) HU[hc] = u;
+  }
+
+  // ---- universo: clientes con negociación + clientes con contrato o contrato pendiente + vencidos del historial ----
   var ids = {};
   Object.keys(NEG).forEach(function (c) { ids[c] = 1; });
+  Object.keys(HU).forEach(function (c) { ids[c] = 1; });
   Object.keys(C).forEach(function (c) { ids[c] = 1; });
   Object.keys(P).forEach(function (c) { ids[c] = 1; });
 
@@ -530,30 +652,44 @@ function construir_(T, fd, hoy) {
   });
 
   var pdv = Object.keys(ids).map(Number).sort(function (a, b) { return a - b; }).map(function (c) {
-    var neg = NEG[c] || [], n0 = neg[0] || {}, pad = PAD[c] || {}, bul = BUL[c];
-    var vdr = num_(col_(n0, ['VDR'])); if (vdr == null) vdr = num_(col_(pad, ['Fuerza de venta 1 Personal comercial']));
-    var sup = txt_(col_(n0, ['supervisor'])); if (!sup && vdr != null && supPorVdr[vdr]) sup = masFrecuente_(supPorVdr[vdr]);
+    var neg = NEG[c] || [], n0 = neg[0] || {}, pad = PAD[c] || {}, bul = BUL[c], hu = HU[c];
+    // plantilla cruda de Chess: trae "Ruta de venta" y "Nombre Contacto"; su "Contacto" es un número, no el nombre de fantasía
+    var cruda = Object.prototype.hasOwnProperty.call(n0, 'ruta de venta') || Object.prototype.hasOwnProperty.call(n0, 'nombre contacto');
+    var vdr = num_(col_(n0, ['VDR']));
+    if (vdr == null) { var ru = num_(col_(n0, ['Ruta de venta'])); if (ru != null && RUTA[ru] != null) vdr = RUTA[ru]; }
+    if (vdr == null) vdr = num_(col_(pad, ['Fuerza de venta 1 Personal comercial']));
+    if (vdr == null && hu) vdr = hu.vdr;
+    var sup = txt_(col_(n0, ['supervisor']));
+    if (!sup && vdr != null && VEND[vdr]) sup = VEND[vdr];
+    if (!sup && vdr != null && supPorVdr[vdr]) sup = masFrecuente_(supPorVdr[vdr]);
+    // anulado: marcado así en el padrón, o con el padrón cargado y el cliente no figura (el padrón de Chess no trae los anulados)
+    if (norm_(col_(pad, ['Anulado']) || '') === 'si' || (hayPad && !PAD[c])) { sup = 'anulado'; vdr = null; if (!PAD[c] && neg.length) sinPad++; }
     var ini = null, ven = null;
     neg.forEach(function (o) {
       var a = fecha_(col_(o, ['Fecha inicio']), fd), b = fecha_(col_(o, ['Fecha fin']), fd);
       if (a && (!ini || a < ini)) ini = a;
       if (b && (!ven || b > ven)) ven = b;
     });
+    var hb = null;  // ya no está en Chess: se muestra la última negociación del historial
+    if (!neg.length && hu) { ini = hu.ini; ven = hu.fin; hb = { visto: hu.ult }; }
+    var subc = txt_(col_(n0, ['SUBCANAL'])) || txt_(col_(pad, ['Descripcion subcanal']));
     var cts = C[c] || [], mi = 0;
     cts.forEach(function (x, i) { if (x.principal) mi = i; });
     var tagTxt = cts.map(function (x) { return (x.mot || '') + ' ' + (x.tipo || ''); }).join(' ').toUpperCase();
     var v = V[c] || { bu: 0, bc: 0, bun: 0, bag: 0, bot: 0, ib: 0, idc: 0, inet: 0, m: M.map(function () { return null; }) };
     var r = {
       c: c,
-      n: txt_(col_(n0, ['Contacto', 'FANTASIA'])) || txt_(col_(pad, ['Nombre de fantasia'])),
-      r: txt_(col_(n0, ['Descripcion Cliente'])) || txt_(col_(pad, ['Razon social'])),
+      n: (cruda ? null : txt_(col_(n0, ['Contacto', 'FANTASIA']))) || txt_(col_(pad, ['Nombre de fantasia'])) || (hu ? hu.n : null),
+      r: txt_(col_(n0, ['Descripcion Cliente'])) || txt_(col_(pad, ['Razon social'])) || (hu ? hu.r : null),
       loc: txt_(col_(pad, ['Descripcion localidad'])),
-      sup: sup, mesa: sup ? (MESA[String(sup).toUpperCase()] || sup) : null, vdr: vdr,
-      can: txt_(col_(n0, ['canal'])) || txt_(col_(pad, ['canal'])),
-      sub: txt_(col_(n0, ['SUBCANAL'])) || txt_(col_(pad, ['Descripcion subcanal'])),
-      polo: !!POLO[c], ini: ini, ven: ven,
-      dsc: pctLista_(neg, ['Descripción'], ['Bonif. parc. cond. (%)']),
-      bvar: pctLista_(neg, ['Descripción'], ['Bultos variables (%)']),
+      sup: sup, mesa: sup ? (MESA[String(sup).toUpperCase()] || sup) : (hb && hu.mesa ? hu.mesa : null), vdr: vdr,
+      can: txt_(col_(n0, ['canal'])) || (subc ? CANM[norm_(subc)] : null) || canalRegla_(subc),
+      sub: subc,
+      polo: !!POLO[c], ini: ini, ven: ven, hb: hb,
+      dsc: hb ? hu.dsc : pctLista_(neg, ['Descripción'], ['Bonif. parc. cond. (%)']),
+      bvar: hb ? hu.bvar : pctLista_(neg, ['Descripción'], ['Bultos variables (%)']),
+      hist: (HC[c] || []).filter(function (h) { return !(h.ini === ini && h.fin === ven) && !(hb && h === hu); }).slice(0, 6)
+        .map(function (h) { return { ini: h.ini, ven: h.fin, dsc: h.dsc, visto: h.ult }; }),
       bf: bul ? bul.reduce(function (t, o) { return t + (num_(col_(o, ['Bultos Fijos'])) || 0); }, 0) : null,
       ret: bul ? pctLista_(bul, ['Descripción'], ['Variables(%)']) : [],
       bsc: bul ? bul.map(function (o) {
@@ -574,6 +710,8 @@ function construir_(T, fd, hoy) {
     };
     return r;
   });
+
+  if (sinPad) avisos.push(sinPad + ' clientes con negociación no están en el padrón: quedan como anulados (los ve solo el jefe). Si alguno es nuevo, pegá el padrón actualizado.');
 
   // ---- temporada: se asigna al promotor con más PDV en la misma localidad ----
   var proms = {};
@@ -604,6 +742,14 @@ function construir_(T, fd, hoy) {
     p.asig = txt_(col_(o, ['Nota'])) || ('Reasignado a mano (antes ' + de + ')');
   });
 
+  // ---- historial: vendedor y mesa de lo que se vio hoy ----
+  var byC2 = {};
+  pdv.forEach(function (p) { byC2[p.c] = p; });
+  for (var hk2 in H) { var h2 = H[hk2]; if (h2.nuevo && byC2[h2.c]) { h2.vdr = byC2[h2.c].vdr; h2.mesa = byC2[h2.c].mesa; } }
+  var hist = histOk ? Object.keys(H).map(function (k) { var h = H[k];
+    return { c: h.c, r: h.r, n: h.n, vdr: h.vdr, mesa: h.mesa, ini: h.ini, fin: h.fin, dsc: listaATexto_(h.dsc), bvar: listaATexto_(h.bvar), pri: h.pri, ult: h.ult };
+  }).sort(function (a, b) { return a.c - b.c || (a.ini < b.ini ? -1 : 1); }) : null;
+
   // ---- limpiar vacíos ----
   pdv.forEach(function (r) { for (var k in r) if (r[k] === null || r[k] === '' || (Array.isArray(r[k]) && !r[k].length && k !== 'm')) delete r[k]; });
 
@@ -614,8 +760,8 @@ function construir_(T, fd, hoy) {
   var mesBul = mb ? mb.mes : (M.length ? (parcial ? M[M.length - 2] : M[M.length - 1]) || null : null);
   return {
     meta: { meses: M, parcial: parcial, fuente: txt_(cfg['fuente']), nota: txt_(cfg['nota de cobertura']), actualizado: hoy,
-      mesBul: mesBul, sc: hayScTab },
-    pdv: pdv, avisos: avisos
+      mesBul: mesBul, sc: hayScTab, histDesde: histDesde },
+    pdv: pdv, avisos: avisos, hist: hist
   };
 }
 

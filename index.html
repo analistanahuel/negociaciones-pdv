@@ -234,6 +234,7 @@ main{padding-block:20px 48px}
 .fact button{min-height:44px;padding:0 18px;border-radius:10px;border:0;background:var(--acc);color:var(--onacc);font-weight:700;cursor:pointer}
 .fact span{font-size:14px;color:var(--mut)}
 .why{color:var(--ink)!important;font-size:14px!important}
+.hneg{padding:10px 0;border-bottom:1px solid var(--line)}.hneg:last-child{border-bottom:0}.hneg .dl{margin-top:6px}
 </style>
 <section id="v-faltan" class="view" hidden><div class="wrap">
   <div class="lead"><h2 id="fTitle"></h2><p id="fSub"></p></div>
@@ -365,17 +366,18 @@ let ALL=[],BY={},S={perfil:null,mesa:'',vdr:'',q:'',est:'',can:'',tag:'',neg:'',
 
 function prep(p){
   const v=pdt(p.ven);p.d=v?Math.round((v-T)/864e5):null;
+  if(p.hb&&(p.d==null||p.d>=0)){const vv=pdt(p.hb.visto);p.d=vv?Math.min(-1,Math.round((vv-T)/864e5)):-1}  // se dio de baja antes del fin: cuenta desde la última vez que se vio
   p.e=p.d==null?'sin':p.d<0?'venc':p.d<=30?'v30':p.d<=90?'v90':'vig';
   p.nm=p.n||p.r||('Cliente '+p.c);
   p.k=norm([p.c,p.n,p.r,p.loc,p.sub].join(' '));
   p.tg=p.tg||[];p.cts=p.cts||[];p.pend=p.pend||[];
   p.fij=(p.bsc||[]).filter(x=>x.f>0);p.var=p.bvar?.length?p.bvar:(p.ret?.length?p.ret:(p.bsc||[]).filter(x=>x.p>0).map(x=>[x.g,x.p]));
   p.nt=[p.dsc?.length?'Descuento en factura':null,FIJOS&&(p.fij.length||p.bf>0)?'Bultos fijos':null,p.var.length?'Bultos variables':null].filter(Boolean);
-  if(!p.ctrl&&p.ven&&p.cts.length){const m=p.cts[p.mi??0]||{};
+  if(!p.ctrl&&p.ven&&p.cts.length&&!p.hb){const m=p.cts[p.mi??0]||{};
     if(!m.vc)p.ctrl='Contrato sin fecha de vencimiento';
     else{const vc=pdt(m.vc),ve=pdt(p.ven);p.ctrl=Math.abs(vc-ve)/864e5<=60?'Coincide con Chess':(vc<T&&ve>=T?'Contrato vencido; negociación activa en Chess':'Fechas distintas')}}
 }
-const dLbl=p=>p.d==null?'Sin negociación':p.d<-1?`Venció hace ${-p.d} d`:p.d===-1?'Venció ayer':p.d===0?'Vence hoy':p.d===1?'Vence mañana':`Vence en ${p.d} d`;
+const dLbl=p=>p.hb&&pdt(p.ven)>=T?`Fuera de Chess hace ${-p.d} d`:p.d==null?'Sin negociación':p.d<-1?`Venció hace ${-p.d} d`:p.d===-1?'Venció ayer':p.d===0?'Vence hoy':p.d===1?'Vence mañana':`Vence en ${p.d} d`;
 const pill=p=>`<span class="pill e-${p.e}">${esc(p.e==='vig'?'Vigente · '+fD(p.ven):dLbl(p))}</span>`;
 const isProm=()=>S.perfil?.rol==='prom';
 const isJefe=()=>S.perfil?.rol==='jefe';
@@ -383,7 +385,7 @@ const scope=()=>{const P=S.perfil;if(!P)return'';if(P.rol==='prom')return vName(
   return (P.rol==='jefe'?(S.mesa?`Mesa ${S.mesa}`:'Todas las mesas'):`Mesa ${P.id}`)+(S.vdr?' · '+vName(+S.vdr):'')};
 const base=()=>{const P=S.perfil;if(!P)return[];return ALL.filter(p=>P.rol==='prom'?String(p.vdr)===P.id:
   (P.rol==='jefe'?(!S.mesa||p.mesa===S.mesa):p.mesa===P.id)&&(!S.vdr||String(p.vdr)===S.vdr))};
-const chipsOf=p=>`<span class="chips">${[p.can,p.sub].filter(Boolean).map(x=>`<span class="chip">${esc(x)}</span>`).join('')}${p.polo?'<span class="chip polo">Polo</span>':''}${p.nt.filter(t=>t!=='Descuento en factura').map(t=>`<span class="chip neg">${esc(t)}</span>`).join('')}${p.asig?`<span class="chip">${/temporada/i.test(p.asig)?'Temporada':'Reasignado'}</span>`:''}${p.tg.map(t=>`<span class="chip">${esc(t)}</span>`).join('')}</span>`;
+const chipsOf=p=>`<span class="chips">${[p.can,p.sub].filter(Boolean).map(x=>`<span class="chip">${esc(x)}</span>`).join('')}${p.polo?'<span class="chip polo">Polo</span>':''}${p.nt.filter(t=>t!=='Descuento en factura').map(t=>`<span class="chip neg">${esc(t)}</span>`).join('')}${p.asig?`<span class="chip">${/temporada/i.test(p.asig)?'Temporada':'Reasignado'}</span>`:''}${p.hb?'<span class="chip">Ya no está en Chess</span>':''}${p.tg.map(t=>`<span class="chip">${esc(t)}</span>`).join('')}</span>`;
 function row(p,withDate){
   const d=pdt(p.ven);
   const dt=withDate?(d?`<span class="dt"><b>${d.getDate()}</b><span>${MES[d.getMonth()]}</span></span>`:'<span class="dt"><b>–</b><span>s/f</span></span>'):'';
@@ -522,7 +524,7 @@ function rResumen(){
   if(!isProm()){const nf=B.filter(p=>p.flt).length;K.push(['Contratos a cargar al Drive',nf,'faltan',nf?'am':''])}
   $('rKpi').innerHTML=K.map((k,i)=>`<button type="button" class="${k[3]||''}" data-k="${i}"><b>${typeof k[1]==='number'?fB(k[1]):k[1]}</b><span>${k[0]}</span></button>`).join('');
   $('rKpi').onclick=e=>{const b=e.target.closest('button');if(!b)return;const f=K[+b.dataset.k][2];if(typeof f==='string')location.hash=f;else goFilter(f)};
-  const nx=B.filter(p=>p.e==='venc'||p.e==='v30'||p.e==='v90').sort((a,b)=>a.d-b.d).slice(0,6);
+  const nx=B.filter(p=>!p.hb&&(p.e==='venc'||p.e==='v30'||p.e==='v90')).sort((a,b)=>a.d-b.d).slice(0,6);
   $('rNext').innerHTML=nx.length?nx.map(p=>row(p,true)).join(''):'<p class="empty">Ningún PDV vence en los próximos 90 días.</p>';
   // sin cargo pendiente del mes
   const PF=FIJOS?scPend:retPend;$('rScTit').textContent=FIJOS?'Sin cargo por entregar':'Retorno por entregar';
@@ -552,12 +554,14 @@ function rResumen(){
 /* ---------- vencimientos ---------- */
 function rVenc(){
   const B=base();
-  const G=[['Vencidos',p=>p.e==='venc'],['Esta semana',p=>p.d!=null&&p.d>=0&&p.d<=7],['De 8 a 30 días',p=>p.d!=null&&p.d>7&&p.d<=30],['De 31 a 90 días',p=>p.e==='v90'],['Sin negociación en Chess',p=>p.e==='sin']];
+  const hd=META.histDesde?` Se guardan desde el ${fD(META.histDesde)}.`:'';
+  const G=[['Vencidos',p=>p.e==='venc'&&!p.hb],['Esta semana',p=>p.d!=null&&p.d>=0&&p.d<=7],['De 8 a 30 días',p=>p.d!=null&&p.d>7&&p.d<=30],['De 31 a 90 días',p=>p.e==='v90'],
+    ['Vencidos que ya no están en Chess',p=>!!p.hb,`Negociaciones que se vencieron o se dieron de baja y desaparecieron de la plantilla de Chess (historial de la app).${hd}`],['Sin negociación en Chess',p=>p.e==='sin']];
   const n=B.filter(p=>p.e!=='vig'&&p.e!=='sin').length;
   $('vTitle').textContent=`${n} PDV vencidos o por vencer en 90 días`;
   $('vSub').textContent=`${scope()} · hoy ${T.toLocaleDateString('es-AR')} · ${B.filter(p=>p.e==='vig').length} vigentes por más de 90 días`;
-  $('vList').innerHTML=G.map(([t,f])=>{const a=B.filter(f).sort((x,y)=>(x.d??1e9)-(y.d??1e9));if(!a.length&&t.startsWith('Sin'))return'';
-    return `<div class="grp"><div class="bh"><h3>${t}</h3><span class="mut">${a.length} PDV · ${fB(sum(a,'bu'))} bultos</span></div>${a.length?a.map(p=>row(p,true)).join(''):'<p class="empty">Ninguno.</p>'}</div>`}).join('');
+  $('vList').innerHTML=G.map(([t,f,d])=>{const h=t.startsWith('Vencidos que');const a=B.filter(f).sort((x,y)=>h?(y.d??-1e9)-(x.d??-1e9):(x.d??1e9)-(y.d??1e9));if(!a.length&&(t.startsWith('Sin')||h))return'';
+    return `<div class="grp"><div class="bh"><h3>${t}</h3><span class="mut">${a.length} PDV · ${fB(sum(a,'bu'))} bultos</span></div>${d?`<p class="mut" style="margin:4px 0 0;font-size:14px">${esc(d)}</p>`:''}${a.length?a.map(p=>row(p,true)).join(''):'<p class="empty">Ninguno.</p>'}</div>`}).join('');
 }
 
 /* ---------- clientes ---------- */
@@ -591,6 +595,7 @@ let CAD={};
 function falta(p){
   if(/anulad/i.test(p.mesa||''))return null;
   const cts=p.cts||[],m=cts[p.mi??0],pe=p.pend||[];
+  if(p.hb&&!pe.length)return null;  // la negociación ya no está en Chess: no hace falta pedir contrato
   const pt=pe.map(x=>`${x.est||'Pendiente'}${x.com?': '+x.com:''}`).join(' · ');
   if(!cts.length){
     if(p.e==='sin'&&!pe.length)return null;
@@ -718,7 +723,7 @@ function openDet(cod){
   const p=BY[cod];if(!p||!base().includes(p)){location.hash=lastView;return}
   const cts=p.cts,mi=p.mi??0,main=cts[mi];
   const ini=pdt(p.ini),ven=pdt(p.ven);
-  const el=ini&&ven&&ven>ini?Math.min(1,Math.max(0,(T-ini)/(ven-ini))):null;
+  const el=ini&&ven&&ven>ini&&!p.hb?Math.min(1,Math.max(0,(T-ini)/(ven-ini))):null;
   const ctrlNote={'Fechas distintas':`El contrato vence ${main?.vc?'el '+fD(main.vc):'en otra fecha'} y Chess el ${fD(p.ven)}: confirmar cuál rige.`,'Contrato vencido; negociación activa en Chess':`El contrato ya venció${main?.vc?' ('+fD(main.vc)+')':''} pero la negociación sigue activa en Chess. Si se renovó, falta cargar el contrato nuevo al Drive.`,'Contrato sin fecha de vencimiento':'El contrato no tiene fecha de vencimiento: rige la fecha de Chess.'}[p.ctrl];
   const mv=(p.m||[]).map(x=>x||0).slice(0,NC||undefined),last3=mv.slice(-3).reduce((a,b)=>a+b,0),prev3=mv.slice(-6,-3).reduce((a,b)=>a+b,0);
   const tr=prev3>0?(last3/prev3-1):null,nm=mv.filter(x=>x>0).length,sm=mv.reduce((a,b)=>a+b,0);
@@ -732,8 +737,8 @@ function openDet(cod){
     ${chipsOf(p)}
   </div>
   <div class="db">
-    <div class="vence e-${p.e}"><b>${esc(p.e==='vig'?`Vigente · faltan ${p.d} días`:dLbl(p).replace(/ d$/,' días'))}</b>
-      <span>Negociación en Chess: ${fD(p.ini)} → ${fD(p.ven)}</span>
+    <div class="vence e-${p.e}"><b>${esc(p.hb?'Ya no está en Chess':p.e==='vig'?`Vigente · faltan ${p.d} días`:dLbl(p).replace(/ d$/,' días'))}</b>
+      <span>${p.hb?`Última negociación: ${fD(p.ini)} → ${fD(p.ven)} · vista en Chess por última vez el ${fD(p.hb.visto)}`:`Negociación en Chess: ${fD(p.ini)} → ${fD(p.ven)}`}</span>
       ${el!=null?`<span class="tl" aria-hidden="true"><i style="width:${(el*100).toFixed(0)}%"></i></span><span class="tlx"><span>Inicio</span><span>${nf0.format(el*100)}% del plazo transcurrido</span><span>Fin</span></span>`:''}
     </div>
     ${ctrlNote?`<div class="note">${esc(ctrlNote)}</div>`:''}
@@ -742,12 +747,13 @@ function openDet(cod){
       ${p.pend.map(x=>`<div class="note cr"><b>Pendiente (${esc(x.mes||'')}): ${esc(x.est)}.</b> ${esc(x.com||'')}${x.url?` <a href="${esc(x.url)}" target="_blank" rel="noopener">Abrir carpeta ↗</a>`:''}</div>`).join('')}
       ${p.flt&&p.flt.k==='anx'?`<div class="note cr"><b>Falta cargar al Drive el contrato base.</b> ${esc(p.flt.txt)}</div>`:''}
     </section>
-    <section><h3>Qué incluye la negociación (Chess)</h3>
+    <section><h3>${p.hb?'Qué incluía la última negociación':'Qué incluye la negociación (Chess)'}</h3>
       <div class="ntp${FIJOS?'':' n2'}">${[['Descuento en factura',p.dsc?.length?p.dsc.length+(p.dsc.length===1?' grupo':' grupos'):null],FIJOS&&['Bultos fijos',p.fij.length?fB(sum(p.fij,'f'))+' bultos':(p.bf>0?fB(p.bf)+' bultos':null)],['Bultos variables',p.var.length?p.var.length+(p.var.length===1?' grupo':' grupos'):null]].filter(Boolean).map(([t,v])=>`<div class="${v?'si':'no'}"><span>${t}</span><b>${v||'No tiene'}</b></div>`).join('')}</div>
       ${p.dsc?.length?`<h4 class="nth">Descuentos en factura</h4>${dchips(p.dsc,14)}`:''}
       ${!FIJOS?'':p.fij.length?`<h4 class="nth">Bultos fijos (sin cargo)</h4><div class="dl">${p.fij.map(x=>`<span class="dc">${esc(x.g)} <b>${fB(x.f)}</b></span>`).join('')}</div>`:(p.bf>0?`<h4 class="nth">Bultos fijos (sin cargo)</h4><p style="margin:0">${fB(p.bf)} bultos</p>`:'')}
       ${p.var.length?`<h4 class="nth">Bultos variables (retorno sobre lo que compra)</h4>${dchips(p.var,10)}`:''}
     </section>
+    ${p.hist?.length?`<section><h3>Negociaciones anteriores</h3>${p.hist.map(h=>`<div class="hneg"><b>${fD(h.ini)} → ${fD(h.ven)}</b> <span class="mut">· vista en Chess hasta el ${fD(h.visto)}</span>${h.dsc?.length?dchips(h.dsc,8):'<p class="mut" style="margin:4px 0 0">Sin descuento en factura.</p>'}</div>`).join('')}</section>`:''}
     ${bscSec(p)}
     <section><h3>Volumen ${esc(PERY)}</h3>
       <div class="big"><div><b>${fB(p.bu)}</b> <span>bultos</span></div><div><b style="font-size:24px">${nm?nf1.format(sm/nm):'–'}</b> <span>promedio por mes con compra</span></div>${tr!=null&&TRL?`<div><b style="font-size:24px" class="${tr>=0?'up':'dn'}">${tr>=0?'▲':'▼'} ${nf0.format(Math.abs(tr*100))}%</b> <span>${esc(TRL)}</span></div>`:''}</div>
