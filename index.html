@@ -54,6 +54,7 @@ small,.mut{color:var(--mut)}
 .tabs .wrap{display:flex;gap:4px;overflow-x:auto}
 .tabs a{flex:none;color:var(--hdm);text-decoration:none;padding:13px 14px 11px;border-bottom:3px solid transparent;font-weight:600;font-size:15px}
 .tabs a[aria-current=page]{color:#fff;border-color:var(--acc)}
+@media(max-width:480px){.tabs a{padding-inline:10px}}
 </style>
 <div id="pwDlg" hidden><form class="login pwbox" id="pwForm" novalidate>
   <h2 id="pwTit">Elegí tu clave</h2><p id="pwTxt"></p>
@@ -79,6 +80,7 @@ small,.mut{color:var(--mut)}
   <a href="#resumen" data-v="resumen">Resumen</a>
   <a href="#vencimientos" data-v="vencimientos">Vencimientos</a>
   <a href="#clientes" data-v="clientes">Clientes</a>
+  <a href="#faltan" data-v="faltan" id="tFal" hidden>Contratos a cargar</a>
 </div></nav>
 
 <style>
@@ -222,6 +224,23 @@ main{padding-block:20px 48px}
   <div class="cnt"><b id="cCount"></b><span class="mut" id="cSum"></span></div>
   <div id="cList"></div>
   <button class="more" id="cMore" type="button" hidden>Mostrar más</button>
+</div></section>
+
+<style>
+.tabs a[hidden]{display:none}
+.fhow{margin:14px 0 0;padding:12px 14px;border-radius:12px;background:var(--soft);font-size:15px}
+.fhow p{margin:0}.fhow p+p{margin-top:6px}
+.fact{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:14px 0 4px}
+.fact button{min-height:44px;padding:0 18px;border-radius:10px;border:0;background:var(--acc);color:var(--onacc);font-weight:700;cursor:pointer}
+.fact span{font-size:14px;color:var(--mut)}
+.why{color:var(--ink)!important;font-size:14px!important}
+</style>
+<section id="v-faltan" class="view" hidden><div class="wrap">
+  <div class="lead"><h2 id="fTitle"></h2><p id="fSub"></p></div>
+  <div class="fhow"><p><b>Qué hay que hacer:</b> subir al Drive el contrato firmado completo (todas las hojas, que se lean bien) en la carpeta de la mesa: ACUERDOS VIFOOD › MESA › año › mes › carpeta «código - nombre».</p><p class="mut">Cuando el contrato está en el Drive y se carga en la planilla, el PDV sale de esta lista.</p></div>
+  <div class="kpis" id="fKpi"></div>
+  <div class="fact"><button type="button" id="fShare">Compartir lista</button><span id="fShTxt">Para mandarle a cada promotor solo lo suyo, elegilo arriba en «Promotor».</span></div>
+  <div id="fList"></div>
 </div></section>
 </main>
 
@@ -395,7 +414,7 @@ function header(){
   $('who').hidden=!P;$('ctl').hidden=!on;$('tabs').hidden=!on;
   if(!P)return;
   $('whoTxt').innerHTML=P.rol==='prom'?`Promotor: <b>${esc(P.nombre||'VDR '+P.id)}</b> · VDR ${esc(P.id)}${mesaOf(P.id)?' · '+esc(mesaOf(P.id)):''}`:P.rol==='jefe'?`Jefe de ventas · <b>${esc(P.nombre)}</b> · todas las mesas`:`Supervisor · <b>Mesa ${esc(P.id)}</b>${P.nombre?' · '+esc(P.nombre):''}`;
-  $('lVdr').hidden=P.rol==='prom';$('lMesa').hidden=P.rol!=='jefe';
+  $('lVdr').hidden=P.rol==='prom';$('lMesa').hidden=P.rol!=='jefe';$('tFal').hidden=P.rol==='prom';
   $('ctl').classList.toggle('sup',P.rol==='sup');$('ctl').classList.toggle('jefe',P.rol==='jefe');
 }
 /* ---------- inicio y acceso ---------- */
@@ -415,7 +434,7 @@ const net=t=>{$('net').textContent=t||''};
 const hhmm=t=>new Date(t).toLocaleString('es-AR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
 function useData(res){
   S.perfil=res.perfil;if(res.vdr)PF.vdr=res.vdr;if(res.meta)META=res.meta;period();
-  ALL=res.pdv||[];BY={};ALL.forEach(p=>{prep(p);BY[p.c]=p});fillSelects();fillMesa();fillVdr();
+  ALL=res.pdv||[];BY={};ALL.forEach(p=>{prep(p);BY[p.c]=p});prepFalta();fillSelects();fillMesa();fillVdr();
 }
 function keep(res){LS.set('tok',res.token);if(!LS.set('cache',{t:Date.now(),perfil:res.perfil,vdr:res.vdr,meta:res.meta,pdv:res.pdv}))LS.del('cache')}
 async function login(P,pw){
@@ -497,11 +516,12 @@ function rResumen(){
   const showM=isJefe()&&!S.mesa;$('rMesaBlk').hidden=!showM;
   if(showM){const ml=mesasAll().map(m=>{const a=B.filter(p=>p.mesa===m);return{m,a,bu:sum(a,'bu')}}).sort((x,y)=>y.bu-x.bu),mm=Math.max(1,...ml.map(x=>x.bu));
     $('rMesa').innerHTML=ml.map(x=>{const k=e=>x.a.filter(p=>p.e===e).length;
-      return `<button class="hr" type="button" data-mesa="${esc(x.m)}"><b>${esc(x.m)} <span class="mut">· ${x.a.length} PDV${supName(x.m)?' · Sup. '+esc(supName(x.m)):''}</span></b><em>${fB(x.bu)}</em><small>${k('venc')} vencidos · ${k('v30')} vencen en 30 días · ${k('v90')} en 31–90 días · ${x.a.filter(p=>p.polo).length} en polo</small><span class="bar"><i style="width:${(x.bu/mm*100).toFixed(1)}%"></i></span></button>`}).join('')}
+      return `<button class="hr" type="button" data-mesa="${esc(x.m)}"><b>${esc(x.m)} <span class="mut">· ${x.a.length} PDV${supName(x.m)?' · Sup. '+esc(supName(x.m)):''}</span></b><em>${fB(x.bu)}</em><small>${k('venc')} vencidos · ${k('v30')} vencen en 30 días · ${k('v90')} en 31–90 días · ${x.a.filter(p=>p.polo).length} en polo · ${x.a.filter(p=>p.flt).length} contratos a cargar</small><span class="bar"><i style="width:${(x.bu/mm*100).toFixed(1)}%"></i></span></button>`}).join('')}
   $('rSub').textContent=isProm()?`Hola ${(S.perfil.nombre||'').split(' ')[0]} · ${B.length} PDV con negociación`:`${B.length} PDV con negociación · ${scope()}`;
   const K=[['PDV con negociación',B.length,{}],['Vencidos',nv,{est:'venc'},'cr'],['Vencen en 30 días',n30,{est:'v30'},'cr'],['Vencen en 31–90 días',n90,{est:'v90'},'am'],['En polo gastronómico',np,{polo:true}],['Bultos '+PER,fB(sum(B,'bu')),{sort:'bu'}]];
+  if(!isProm()){const nf=B.filter(p=>p.flt).length;K.push(['Contratos a cargar al Drive',nf,'faltan',nf?'am':''])}
   $('rKpi').innerHTML=K.map((k,i)=>`<button type="button" class="${k[3]||''}" data-k="${i}"><b>${typeof k[1]==='number'?fB(k[1]):k[1]}</b><span>${k[0]}</span></button>`).join('');
-  $('rKpi').onclick=e=>{const b=e.target.closest('button');if(b)goFilter(K[+b.dataset.k][2])};
+  $('rKpi').onclick=e=>{const b=e.target.closest('button');if(!b)return;const f=K[+b.dataset.k][2];if(typeof f==='string')location.hash=f;else goFilter(f)};
   const nx=B.filter(p=>p.e==='venc'||p.e==='v30'||p.e==='v90').sort((a,b)=>a.d-b.d).slice(0,6);
   $('rNext').innerHTML=nx.length?nx.map(p=>row(p,true)).join(''):'<p class="empty">Ningún PDV vence en los próximos 90 días.</p>';
   // sin cargo pendiente del mes
@@ -559,6 +579,57 @@ function rCli(){
 function goFilter(f){
   Object.assign(S,{est:'',can:'',tag:'',polo:false,sinct:false},f);LIM=60;
   if(location.hash==='#clientes')render();else location.hash='clientes';
+}
+
+/* ---------- contratos que faltan cargar al Drive ---------- */
+const ANX=/^(anexo|modificaci[oó]n)/i;
+const FGR=[['sin','Sin contrato en el Drive','No hay ningún documento del PDV en el Drive.'],
+  ['ven','Contrato vencido: falta la renovación','El contrato del Drive ya venció pero la negociación sigue vigente en Chess.'],
+  ['anx','Solo anexos: falta el contrato base','En el Drive hay anexos pero no el contrato que los origina.'],
+  ['inc','Contrato incompleto o sin ubicar','Falta una parte del contrato o no se encontró el archivo.']];
+let CAD={};
+function falta(p){
+  if(/anulad/i.test(p.mesa||''))return null;
+  const cts=p.cts||[],m=cts[p.mi??0],pe=p.pend||[];
+  const pt=pe.map(x=>`${x.est||'Pendiente'}${x.com?': '+x.com:''}`).join(' · ');
+  if(!cts.length){
+    if(p.e==='sin'&&!pe.length)return null;
+    const cad=CAD[p.r]>=3;
+    return{k:'sin',cad,txt:pt||(cad?`Sucursal de cadena (${p.r}): puede que el acuerdo sea de la cadena; confirmar si hay contrato propio.`:`No hay contrato en el Drive${p.ven?'; la negociación en Chess va hasta el '+fD(p.ven):''}.`),
+      sh:pt?(pe[0].est||'pendiente').toLowerCase():cad?'sin contrato (sucursal de cadena: confirmar si tiene contrato propio)':'sin contrato'}}
+  if(pe.length)return{k:'inc',txt:pt,sh:(pe[0].est||'contrato incompleto').toLowerCase()};
+  if(cts.every(c=>ANX.test(c.tipo||''))){const u=[...cts].sort((a,b)=>String(b.fa||'').localeCompare(String(a.fa||'')))[0];
+    return{k:'anx',txt:`Solo hay ${cts.length===1?'un anexo':cts.length+' anexos'} (el último: ${u.tipo||'anexo'}${u.fa?', '+fD(u.fa):''}). Falta el contrato base.`,sh:'falta el contrato base (solo hay anexos)'}}
+  if(m&&m.vc&&p.ven){const vc=pdt(m.vc),ve=pdt(p.ven);
+    if(vc<T&&ve>=T)return{k:'ven',txt:`El contrato venció el ${fD(m.vc)} y la negociación en Chess sigue hasta el ${fD(p.ven)}. Falta el contrato renovado.`,sh:`renovación (el contrato venció el ${fD(m.vc)})`}}
+  return null;
+}
+function prepFalta(){CAD={};ALL.forEach(p=>{if(!(p.cts||[]).length&&p.r&&!/anulad/i.test(p.mesa||''))CAD[p.r]=(CAD[p.r]||0)+1});ALL.forEach(p=>{p.flt=falta(p)})}
+const fList=()=>base().filter(p=>p.flt);
+function fRow(p){const f=p.flt;
+  return `<button class="row nodate" type="button" data-c="${p.c}"><span class="rm"><b>${esc(p.nm)}</b><small>#${p.c}${p.loc?' · '+esc(p.loc):''}${p.vdr!=null?' · '+esc(vName(p.vdr)):''}</small><small class="why">${esc(f.txt)}</small>${f.cad?'<span class="chips"><span class="chip">Cadena</span></span>':''}</span><span class="rr">${pill(p)}<small>${fB(p.bu)} bultos</small></span></button>`}
+function rFaltan(){
+  const a=fList(),byK=k=>a.filter(p=>p.flt.k===k).sort((x,y)=>(x.flt.cad-y.flt.cad)||((x.vdr??1e9)-(y.vdr??1e9))||x.nm.localeCompare(y.nm,'es'));
+  $('fTitle').textContent=a.length?`${a.length} PDV con contrato para cargar al Drive`:'No falta cargar ningún contrato';
+  $('fSub').textContent=`${scope()} · hoy ${T.toLocaleDateString('es-AR')}`;
+  $('fKpi').innerHTML=FGR.map(([k,t])=>{const n=byK(k).length;return `<button type="button" class="${n&&k!=='inc'?'cr':''}" data-fg="${k}"><b>${n}</b><span>${esc(t)}</span></button>`}).join('');
+  $('fShare').hidden=!a.length;$('fShTxt').hidden=!a.length||!!S.vdr;
+  $('fList').innerHTML=a.length?FGR.map(([k,t,d])=>{const l=byK(k);if(!l.length)return '';
+    return `<div class="grp" id="fg-${k}"><div class="bh"><h3>${esc(t)}</h3><span class="mut">${l.length} PDV</span></div><p class="mut" style="margin:4px 0 0;font-size:14px">${esc(d)}</p>${l.map(fRow).join('')}</div>`}).join('')
+    :'<p class="empty">Todos los PDV de este filtro tienen su contrato en el Drive.</p>';
+}
+function fTexto(){
+  const a=fList(),g={};a.forEach(p=>{const k=p.vdr==null?'':String(p.vdr);(g[k]=g[k]||[]).push(p)});
+  let t=`Contratos que faltan cargar al Drive · ${scope()} · ${T.toLocaleDateString('es-AR')}\n`;
+  Object.keys(g).sort((x,y)=>(x===''?1e9:+x)-(y===''?1e9:+y)).forEach(k=>{const l=g[k].sort((x,y)=>x.nm.localeCompare(y.nm,'es'));
+    t+=`\n*${k===''?'Sin VDR':vName(+k)}* (${l.length})\n`+l.map(p=>`- #${p.c} ${p.nm}: ${p.flt.sh}`).join('\n')+'\n'});
+  return t+'\nSubir el contrato firmado completo (todas las hojas) a la carpeta de la mesa en ACUERDOS VIFOOD.';
+}
+async function fShare(){
+  const t=fTexto();
+  try{if(navigator.share){await navigator.share({title:'Contratos a cargar al Drive',text:t});return}}catch(e){if(e&&e.name==='AbortError')return}
+  try{await navigator.clipboard.writeText(t);net('Lista copiada: pegala en WhatsApp o en un mail.')}
+  catch(e){net('No se pudo copiar la lista en este dispositivo.')}
 }
 
 /* ---------- ficha ---------- */
@@ -648,7 +719,7 @@ function openDet(cod){
   const cts=p.cts,mi=p.mi??0,main=cts[mi];
   const ini=pdt(p.ini),ven=pdt(p.ven);
   const el=ini&&ven&&ven>ini?Math.min(1,Math.max(0,(T-ini)/(ven-ini))):null;
-  const ctrlNote={'Fechas distintas':`El contrato vence ${main?.vc?'el '+fD(main.vc):'en otra fecha'} y Chess el ${fD(p.ven)}: confirmar cuál rige.`,'Contrato vencido; negociación activa en Chess':`El contrato ya venció${main?.vc?' ('+fD(main.vc)+')':''} pero la negociación sigue activa en Chess.`,'Contrato sin fecha de vencimiento':'El contrato no tiene fecha de vencimiento: rige la fecha de Chess.'}[p.ctrl];
+  const ctrlNote={'Fechas distintas':`El contrato vence ${main?.vc?'el '+fD(main.vc):'en otra fecha'} y Chess el ${fD(p.ven)}: confirmar cuál rige.`,'Contrato vencido; negociación activa en Chess':`El contrato ya venció${main?.vc?' ('+fD(main.vc)+')':''} pero la negociación sigue activa en Chess. Si se renovó, falta cargar el contrato nuevo al Drive.`,'Contrato sin fecha de vencimiento':'El contrato no tiene fecha de vencimiento: rige la fecha de Chess.'}[p.ctrl];
   const mv=(p.m||[]).map(x=>x||0).slice(0,NC||undefined),last3=mv.slice(-3).reduce((a,b)=>a+b,0),prev3=mv.slice(-6,-3).reduce((a,b)=>a+b,0);
   const tr=prev3>0?(last3/prev3-1):null,nm=mv.filter(x=>x>0).length,sm=mv.reduce((a,b)=>a+b,0);
   const cat=[['Cerveza',p.bc,'--s1'],['UNG',p.bun,'--s2'],['Aguas',p.bag,'--s3'],['Otros',p.bot,'--s4']],ct=cat.reduce((a,x)=>a+(x[1]||0),0)||1;
@@ -669,6 +740,7 @@ function openDet(cod){
     ${p.asig?`<div class="note">${esc(p.asig)} a ${esc(vName(p.vdr))}${p.loc?' ('+esc(p.loc)+')':''}.</div>`:''}
     <section><h3>Qué se le pide al PDV</h3>${pide(cts,main)}
       ${p.pend.map(x=>`<div class="note cr"><b>Pendiente (${esc(x.mes||'')}): ${esc(x.est)}.</b> ${esc(x.com||'')}${x.url?` <a href="${esc(x.url)}" target="_blank" rel="noopener">Abrir carpeta ↗</a>`:''}</div>`).join('')}
+      ${p.flt&&p.flt.k==='anx'?`<div class="note cr"><b>Falta cargar al Drive el contrato base.</b> ${esc(p.flt.txt)}</div>`:''}
     </section>
     <section><h3>Qué incluye la negociación (Chess)</h3>
       <div class="ntp${FIJOS?'':' n2'}">${[['Descuento en factura',p.dsc?.length?p.dsc.length+(p.dsc.length===1?' grupo':' grupos'):null],FIJOS&&['Bultos fijos',p.fij.length?fB(sum(p.fij,'f'))+' bultos':(p.bf>0?fB(p.bf)+' bultos':null)],['Bultos variables',p.var.length?p.var.length+(p.var.length===1?' grupo':' grupos'):null]].filter(Boolean).map(([t,v])=>`<div class="${v?'si':'no'}"><span>${t}</span><b>${v||'No tiene'}</b></div>`).join('')}</div>
@@ -721,17 +793,17 @@ function closeDet(){if(!$('det').hidden){$('det').hidden=true;document.body.styl
 
 /* ---------- navegación ---------- */
 function render(){
-  const v=!S.perfil?'inicio':['inicio','resumen','vencimientos','clientes'].includes(lastView)?lastView:'resumen';
+  const v=!S.perfil?'inicio':['inicio','resumen','vencimientos','clientes'].includes(lastView)||(lastView==='faltan'&&!isProm())?lastView:'resumen';
   lastView=v;header();
   document.querySelectorAll('.view').forEach(s=>s.hidden=s.id!=='v-'+v);
-  document.querySelectorAll('.tabs a').forEach(a=>{if(a.dataset.v===v)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
-  if(v==='inicio')rInicio();else if(v==='resumen')rResumen();else if(v==='vencimientos')rVenc();else rCli();
+  document.querySelectorAll('.tabs a').forEach(a=>{if(a.dataset.v===v){a.setAttribute('aria-current','page');const w=a.parentNode;if(a.offsetLeft+a.offsetWidth>w.scrollLeft+w.clientWidth||a.offsetLeft<w.scrollLeft)w.scrollLeft=a.offsetLeft-16}else a.removeAttribute('aria-current')});
+  if(v==='inicio')rInicio();else if(v==='resumen')rResumen();else if(v==='vencimientos')rVenc();else if(v==='faltan')rFaltan();else rCli();
 }
 function route(){
   const h=location.hash.slice(1),m=h.match(/^pdv-(\d+)$/);
   if(m){if(!S.perfil){lastView='inicio';render();return}render();openDet(+m[1]);return}
   closeDet();
-  lastView=['inicio','resumen','vencimientos','clientes'].includes(h)?h:'resumen';
+  lastView=['inicio','resumen','vencimientos','clientes','faltan'].includes(h)?h:'resumen';
   if(lastView==='inicio'){rolSel=S.perfil?'':rolSel;sel=null}
   render();
 }
@@ -765,6 +837,8 @@ function bind(){
   $('fClear').onclick=()=>{Object.assign(S,{q:'',est:'',can:'',tag:'',neg:'',polo:false,sinct:false,sort:'ven'});$('fQ').value='';LIM=60;rCli()};
   $('cMore').onclick=()=>{LIM+=60;rCli()};
   $('rPoloAll').onclick=()=>goFilter({polo:true,sort:'bu'});
+  $('fShare').onclick=fShare;
+  $('fKpi').onclick=e=>{const b=e.target.closest('[data-fg]');if(!b)return;const g=$('fg-'+b.dataset.fg);if(g)g.scrollIntoView({behavior:'smooth',block:'start'})};
   document.querySelector('main').addEventListener('click',e=>{
     const b=e.target.closest('[data-c]');if(b){location.hash='pdv-'+b.dataset.c;return}
     const ms=e.target.closest('[data-mesa]');if(ms){S.mesa=ms.dataset.mesa;S.vdr='';fillMesa();fillVdr();render();scrollTo(0,0);return}
