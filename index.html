@@ -258,8 +258,8 @@ details.cg summary span{font-weight:400;color:var(--mut);font-size:15px}
 </style>
 <section id="v-control" class="view" hidden><div class="wrap">
   <div class="lead"><h2>Control de datos</h2><p id="kSub"></p></div>
-  <div class="fact"><button type="button" id="kCsv">Descargar Excel (todos los PDV)</button><span>Con un filtro de mesa o promotor arriba, baja solo esos.</span></div>
-  <div class="grp"><div class="bh"><h3>Avisos de la última actualización</h3></div><div id="kAv"></div></div>
+  <div class="fact"><button type="button" id="kCsv">Descargar Excel (todos los PDV)</button><span id="kCsvT">Con un filtro de mesa o promotor arriba, baja solo esos.</span></div>
+  <div class="grp" id="kAvG"><div class="bh"><h3>Avisos de la última actualización</h3></div><div id="kAv"></div></div>
   <div class="grp"><div class="bh"><h3>Chess contra contratos</h3></div><div class="ctlk" id="kChess"></div></div>
   <div class="grp"><div class="bh"><h3>Datos para revisar</h3></div><div class="ctlk" id="kDat"></div></div>
   <div id="kList"></div>
@@ -439,7 +439,7 @@ function header(){
   $('who').hidden=!P;$('ctl').hidden=!on;$('tabs').hidden=!on;
   if(!P)return;
   $('whoTxt').innerHTML=P.rol==='prom'?`Promotor: <b>${esc(P.nombre||'VDR '+P.id)}</b> · VDR ${esc(P.id)}${mesaOf(P.id)?' · '+esc(mesaOf(P.id)):''}`:P.rol==='jefe'?`Jefe de ventas · <b>${esc(P.nombre)}</b> · todas las mesas`:P.rol==='ana'?`Analista · <b>${esc(P.nombre)}</b> · todas las mesas`:`Supervisor · <b>Mesa ${esc(P.id)}</b>${P.nombre?' · '+esc(P.nombre):''}`;
-  $('lVdr').hidden=P.rol==='prom';$('lMesa').hidden=!todo(P.rol);$('tFal').hidden=P.rol==='prom';$('tCtl').hidden=P.rol!=='ana';$('cCsv').hidden=P.rol!=='ana'&&P.rol!=='sup';
+  $('lVdr').hidden=P.rol==='prom';$('lMesa').hidden=!todo(P.rol);$('tFal').hidden=P.rol==='prom';$('tCtl').hidden=!verCtl();$('cCsv').hidden=P.rol!=='ana'&&P.rol!=='sup';
   $('ctl').classList.toggle('sup',P.rol==='sup');$('ctl').classList.toggle('jefe',todo(P.rol));
 }
 /* ---------- inicio y acceso ---------- */
@@ -489,7 +489,7 @@ function pedirClave(tok,primera){
   });
 }
 /* si hay una versión nueva publicada, recarga la página una sola vez para tomarla */
-const APPV=17;
+const APPV=18;
 function chkVer(){if(location.protocol!=='https:')return;
   fetch('sw.js?v='+Date.now(),{cache:'no-store'}).then(r=>r.text()).then(t=>{const m=t.match(/negpdv-v(\d+)/);
     if(m&&+m[1]>APPV&&sessionStorage.getItem('negpdv.rl')!==m[1]){sessionStorage.setItem('negpdv.rl',m[1]);location.reload()}}).catch(()=>{})}
@@ -673,26 +673,30 @@ const KCH=[['Fechas distintas','Fechas distintas','am','El contrato del Drive y 
   ['Contrato sin fecha de vencimiento','Contrato sin vencimiento','am','El contrato no dice hasta cuándo rige.'],
   ['Coincide con Chess','Coinciden','','Contrato y Chess vencen con menos de 60 días de diferencia.']];
 const anul=p=>/anulad/i.test(p.mesa||'');
+const verCtl=()=>S.perfil?.rol==='ana'||S.perfil?.rol==='sup';  // pestaña Control: analista (todo) y supervisores (su mesa)
 const KDA=[['nvdr','Sin promotor',p=>p.vdr==null&&!anul(p),'am','No tienen VDR: no los ve ningún promotor.'],
   ['anu','Anulados con negociación',p=>anul(p),'am','No están en el padrón o figuran anulados. Solo los ven el jefe y vos.'],
   ['tmp','Temporada asignada',p=>p.asig&&/temporada/i.test(p.asig),'','VDR 998 asignado al promotor con más PDV de la localidad.'],
   ['rea','Reasignados a mano',p=>p.asig&&!/temporada/i.test(p.asig),'','Cargados en REASIGNAR.'],
   ['hb','Ya no están en Chess',p=>!!p.hb,'','Vencidos que desaparecieron de la plantilla (historial).'],
-  ['nneg','Negociación sin descuento ni bultos',p=>p.e!=='sin'&&!p.hb&&!p.nt.length,'am','Están en Chess pero sin descuento en factura ni bultos.'],
+  ['nneg','Negociación sin descuento ni bultos',p=>p.e!=='sin'&&!p.hb&&!(p.dsc||[]).length&&!p.fij.length&&!(p.bf>0)&&!p.var.length,'am','Están en Chess pero sin descuento en factura ni bultos.'],
   ['nvta','Sin compra en el período',p=>['v30','v90','vig'].includes(p.e)&&!p.hb&&!(p.bu>0),'am','Tienen negociación vigente y no compraron nada en el período.'],
   ['ncan','Sin canal',p=>!p.can&&!anul(p),'','El subcanal no está en CANALES.']];
 let kSel='';
 function rControl(){
   const B=base();
   $('kSub').textContent=`${scope()} · datos al ${META.actualizado?fD(String(META.actualizado).slice(0,10)):'—'}${META.histDesde?' · historial desde el '+fD(META.histDesde):''}`;
+  const ana=isAna(),KD=ana?KDA:KDA.filter(z=>z[0]!=='anu');
+  $('kAvG').hidden=!ana;$('kCsv').textContent=ana?'Descargar Excel (todos los PDV)':'Descargar Excel (toda la mesa)';
+  $('kCsvT').textContent=ana?'Con un filtro de mesa o promotor arriba, baja solo esos.':'Con un promotor elegido arriba, baja solo sus clientes.';
   const av=META.avisos||[];
   $('kAv').innerHTML=av.length?`<ul class="avs">${av.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'<p class="empty">La última actualización no dejó avisos.</p>';
   $('kChess').innerHTML=KCH.map(([k,t,c])=>{const n=B.filter(p=>p.ctrl===k).length;return `<button type="button" class="${n?c:''}" data-k="ch:${esc(k)}"${kSel==='ch:'+k?' aria-pressed="true"':''}><b>${n}</b><span>${esc(t)}</span></button>`}).join('')
     +`<button type="button" data-k="ch:" ${kSel==='ch:'?'aria-pressed="true"':''}><b>${B.filter(p=>!p.nct&&p.e!=='sin'&&!p.hb).length}</b><span>Con negociación y sin contrato</span></button>`;
-  $('kDat').innerHTML=KDA.map(([k,t,f,c])=>{const n=B.filter(f).length;return `<button type="button" class="${n?c:''}" data-k="d:${k}"${kSel==='d:'+k?' aria-pressed="true"':''}><b>${n}</b><span>${esc(t)}</span></button>`}).join('');
+  $('kDat').innerHTML=KD.map(([k,t,f,c])=>{const n=B.filter(f).length;return `<button type="button" class="${n?c:''}" data-k="d:${k}"${kSel==='d:'+k?' aria-pressed="true"':''}><b>${n}</b><span>${esc(t)}</span></button>`}).join('');
   let L=null,tit='',dsc='';
   if(kSel.startsWith('ch:')){const k=kSel.slice(3),x=KCH.find(z=>z[0]===k);L=k?B.filter(p=>p.ctrl===k):B.filter(p=>!p.nct&&p.e!=='sin'&&!p.hb);tit=x?x[1]:'Con negociación y sin contrato';dsc=x?x[3]:'Tienen negociación en Chess y ningún documento en el Drive.'}
-  else if(kSel.startsWith('d:')){const x=KDA.find(z=>z[0]===kSel.slice(2));if(x){L=B.filter(x[2]);tit=x[1];dsc=x[4]}}
+  else if(kSel.startsWith('d:')){const x=KD.find(z=>z[0]===kSel.slice(2));if(x){L=B.filter(x[2]);tit=x[1];dsc=x[4]}}
   $('kList').innerHTML=L?`<div class="grp" id="kSel"><div class="bh"><h3>${esc(tit)}</h3><span class="mut">${L.length} PDV · <button type="button" class="lnk" id="kCsvSel">Descargar Excel</button></span></div><p class="mut" style="margin:4px 0 0;font-size:14px">${esc(dsc)}</p>${L.sort((a,b)=>(a.d??1e9)-(b.d??1e9)).slice(0,300).map(p=>row(p,true)).join('')||'<p class="empty">Ninguno.</p>'}</div>`
     :'<p class="mut" style="margin-top:12px">Tocá un recuadro para ver la lista de PDV.</p>';
   $('kList')._L=L;$('kList')._t=tit;
@@ -927,7 +931,7 @@ function closeDet(){if(!$('det').hidden){$('det').hidden=true;document.body.styl
 
 /* ---------- navegación ---------- */
 function render(){
-  const v=!S.perfil?'inicio':['inicio','resumen','vencimientos','clientes'].includes(lastView)||(lastView==='faltan'&&!isProm())||(lastView==='control'&&isAna())?lastView:'resumen';
+  const v=!S.perfil?'inicio':['inicio','resumen','vencimientos','clientes'].includes(lastView)||(lastView==='faltan'&&!isProm())||(lastView==='control'&&verCtl())?lastView:'resumen';
   lastView=v;header();
   document.querySelectorAll('.view').forEach(s=>s.hidden=s.id!=='v-'+v);
   document.querySelectorAll('.tabs a').forEach(a=>{if(a.dataset.v===v){a.setAttribute('aria-current','page');const w=a.parentNode;if(a.offsetLeft+a.offsetWidth>w.scrollLeft+w.clientWidth||a.offsetLeft<w.scrollLeft)w.scrollLeft=a.offsetLeft-16}else a.removeAttribute('aria-current')});
