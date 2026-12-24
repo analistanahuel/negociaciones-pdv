@@ -492,7 +492,7 @@ function pedirClave(tok,primera){
   });
 }
 /* si hay una versión nueva publicada, recarga la página una sola vez para tomarla */
-const APPV=20;
+const APPV=21;
 function chkVer(){if(location.protocol!=='https:')return;
   fetch('sw.js?v='+Date.now(),{cache:'no-store'}).then(r=>r.text()).then(t=>{const m=t.match(/negpdv-v(\d+)/);
     if(m&&+m[1]>APPV&&sessionStorage.getItem('negpdv.rl')!==m[1]){sessionStorage.setItem('negpdv.rl',m[1]);location.reload()}}).catch(()=>{})}
@@ -620,7 +620,7 @@ function goFilter(f){
 
 /* ---------- contratos que faltan cargar al Drive ---------- */
 const ANX=/^(anexo|modificaci[oó]n)/i;
-const PUN=/cuota [uú]nica|acci[oó]n (mundial|en redes)|activaci[oó]n/i;  // acuerdos de una sola vez (no son el contrato de la negociación)
+const PUN=/cuota [uú]nica|acci[oó]n (mundial|en redes)|activaci[oó]n|acuerdo de pago en cuotas|acuerdo de cuota/i;  // acuerdos de una sola vez (no son el contrato de la negociación)
 const puntual=c=>PUN.test(c.tipo||'');
 const soloPuntual=p=>{const c=p.cts||[];return c.length>0&&c.every(x=>ANX.test(x.tipo||'')||puntual(x))&&c.some(puntual)};
 const FGR=[['sin','Sin contrato en el Drive','No hay ningún documento del PDV en el Drive.'],
