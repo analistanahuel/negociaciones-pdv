@@ -28,9 +28,9 @@
 var HOJAS = {
   NEG: 'NEGOCIACIONES', BUL: 'BULTOS', PAD: 'PADRON', VEN: 'VENTA', SC: 'SIN CARGO',
   CON: 'CONTRATOS', PEN: 'PENDIENTES', POLO: 'POLO', MESAS: 'MESAS', REA: 'REASIGNAR',
-  USR: 'USUARIOS', CFG: 'CONFIG', APP: 'APP', HIS: 'HISTORIAL', VEND: 'VENDEDORES', CAN: 'CANALES'
+  USR: 'USUARIOS', CFG: 'CONFIG', APP: 'APP', HIS: 'HISTORIAL', VEND: 'VENDEDORES', CAN: 'CANALES', DRV: 'DRIVE NUEVOS'
 };
-var VERSION_ = '24/12 (historial con fechas fijas)';  // se muestra al actualizar, para saber qué código está pegado
+var VERSION_ = '24/12 (historial con fechas fijas + revisión del Drive)';  // se muestra al actualizar, para saber qué código está pegado
 var HIS_COLS = ['Cod cliente', 'Razón social', 'Fantasía', 'VDR', 'Mesa', 'Fecha inicio', 'Fecha fin', 'Descuentos', 'Bultos variables', 'Primera vez visto', 'Última vez visto'];
 var TOKEN_DIAS = 60;   // la sesión dura 60 días en el celular
 var MAX_FALLOS = 5;    // intentos fallidos antes de bloquear 15 minutos
@@ -46,6 +46,9 @@ function onOpen() {
     .addItem('Ver cuántos PDV ve cada perfil', 'probar')
     .addItem('Resetear la clave de alguien', 'resetearClave')
     .addItem('Poner una clave a alguien', 'ponerClave')
+    .addSeparator()
+    .addItem('Revisar contratos subidos al Drive', 'revisarDrive')
+    .addItem('Activar la revisión diaria del Drive (7 h)', 'activarRevisionDiaria')
     .addToUi();
 }
 
@@ -55,6 +58,109 @@ function actualizarApp() {
   var msg = 'Listo: ' + r.pdv + ' PDV con negociación · venta ' + r.meses + (r.avisos.length ? '\n\nRevisar:\n- ' + r.avisos.join('\n- ') : '') + '\n\nVersión del script: ' + VERSION_;
   try { SpreadsheetApp.getUi().alert('Datos de la app actualizados', msg, SpreadsheetApp.getUi().ButtonSet.OK); }
   catch (e) { ss.toast(msg, 'Negociaciones PDV', 10); }
+}
+
+/* ================= contratos subidos al Drive ================= */
+
+var CARPETA_CONTRATOS_ = '1bbIFeeztK2flUMZFmquFLi6WPRAlu8E_';  // ACUERDOS VIFOOD (se puede cambiar en CONFIG: "Carpeta de contratos")
+var DRV_COLS = ['Subido', 'Modificado', 'Mesa', 'Carpeta', 'Archivo', 'Cod cliente', 'Subido por', 'Estado', 'Link', 'Id'];
+var DRV_FALTA_ = 'Falta leer', DRV_OK_ = 'Ya está en CONTRATOS';
+
+/** Menú: busca los archivos nuevos en la carpeta de contratos y los anota en DRIVE NUEVOS. */
+function revisarDrive() {
+  var r = revisarDrive_(), ss = SpreadsheetApp.getActiveSpreadsheet();
+  var msg = r.nuevos + ' archivos nuevos desde el ' + r.desde + '.\n' + r.falta + ' archivos (' + r.pdv + ' PDV) esperan que se lean y se carguen en CONTRATOS.' +
+    (r.sinCod ? '\n' + r.sinCod + ' sin código de cliente: completalo en la columna "Cod cliente" de DRIVE NUEVOS.' : '') +
+    '\n\nLa app ya los muestra en "Contratos a cargar" como "Subido al Drive, falta leer".';
+  try { SpreadsheetApp.getUi().alert('Contratos subidos al Drive', msg, SpreadsheetApp.getUi().ButtonSet.OK); }
+  catch (e) { ss.toast(msg, 'Negociaciones PDV', 10); }
+}
+
+/** La corre el disparador diario. */
+function revisarDriveAuto() { revisarDrive_(); }
+
+function activarRevisionDiaria() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'revisarDriveAuto') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('revisarDriveAuto').timeBased().everyDays(1).atHour(7).create();
+  revisarDrive_();
+  SpreadsheetApp.getUi().alert('Listo', 'Todos los días a las 7 se revisa la carpeta de contratos del Drive y se actualiza DRIVE NUEVOS y la app. No hace falta tocar nada.', SpreadsheetApp.getUi().ButtonSet.OK);
+}
+
+function revisarDrive_() {
+  var props = PropertiesService.getScriptProperties(), tz = Session.getScriptTimeZone(), ahora = new Date();
+  var cfg = {}; leerTabla_(HOJAS.CFG, true).forEach(function (o) { var k = norm_(col_(o, ['Clave'])); if (k) cfg[k] = col_(o, ['Valor']); });
+  var raiz = String(cfg['carpeta de contratos'] || CARPETA_CONTRATOS_).replace(/.*folders\//, '').replace(/[?#].*$/, '').trim();
+  var desdeIso = props.getProperty('DRV_DESDE') || '2026-12-20T00:00:00';
+  // archivos ya cargados en CONTRATOS (por el id del link)
+  var cargados = {};
+  leerTabla_(HOJAS.CON, true).forEach(function (o) { var m = String(col_(o, ['Link']) || '').match(/[-\w]{25,}/); if (m) cargados[m[0]] = 1; });
+  // lo que ya estaba anotado
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName(HOJAS.DRV) || ss.insertSheet(HOJAS.DRV);
+  var prev = {}, orden = [];
+  aObjetos_(sh.getDataRange().getValues()).forEach(function (o) {
+    var id = txt_(col_(o, ['Id'])); if (!id) return;
+    prev[id] = DRV_COLS.map(function (c) { var v = col_(o, [c]); return v == null ? '' : v; }); orden.push(id);
+  });
+  var cache = {}, nuevos = 0;
+  var it = DriveApp.searchFiles("modifiedDate > '" + desdeIso + "' and trashed = false and mimeType != 'application/vnd.google-apps.folder'");
+  while (it.hasNext()) {
+    var f = it.next(), ruta = null, ps = f.getParents();
+    while (ps.hasNext() && !ruta) ruta = rutaBajo_(ps.next(), raiz, cache);
+    if (!ruta) continue;
+    var id = f.getId(), cod = '';
+    // código de cliente: carpeta "12345 - NOMBRE" (con guion; "2026 Diciembre" no cuenta) o archivo que empiece igual
+    for (var i = ruta.length - 1; i >= 0 && !cod; i--) { var m = String(ruta[i]).match(/^\s*(\d{2,6})\s*[-–_]\s*\S/); if (m) cod = m[1]; }
+    if (!cod) { var mf = f.getName().match(/^\s*(\d{2,6})\s*[-–_]\s*[A-Za-zÁÉÍÓÚÑáéíóúñ]/); if (mf) cod = mf[1]; }
+    var quien = ''; try { var ow = f.getOwner(); quien = ow ? (ow.getName() || ow.getEmail()) : ''; } catch (e) {}
+    var fila = prev[id];
+    if (!fila) { fila = new Array(DRV_COLS.length); prev[id] = fila; orden.push(id); nuevos++;
+      fila[0] = Utilities.formatDate(f.getDateCreated(), tz, 'dd/MM/yyyy HH:mm'); fila[5] = cod; fila[7] = DRV_FALTA_; }
+    fila[1] = Utilities.formatDate(f.getLastUpdated(), tz, 'dd/MM/yyyy HH:mm');
+    fila[2] = String(ruta[0] || '').replace(/^MESA\s+/i, '');
+    fila[3] = ruta.join(' / '); fila[4] = f.getName(); if (!fila[5]) fila[5] = cod; fila[6] = quien;
+    fila[8] = f.getUrl(); fila[9] = id;
+  }
+  // estado: si el archivo ya está en CONTRATOS; un estado escrito a mano (ej. "No es contrato") se respeta
+  var DRV = {}, falta = 0, sinCod = 0;
+  orden.forEach(function (id) {
+    var r = prev[id];
+    if (cargados[id]) r[7] = DRV_OK_; else if (!r[7]) r[7] = DRV_FALTA_;
+    if (r[7] !== DRV_FALTA_) return;
+    falta++;
+    var c = num_(r[5]); if (c == null) { sinCod++; return; }
+    var d = fechaTxt_(r[0]), x = DRV[c] || (DRV[c] = { n: 0, f: d });
+    x.n++; if (d && (!x.f || d > x.f)) x.f = d;
+  });
+  var filas = orden.map(function (id) { return prev[id]; }).sort(function (a, b) { return (fechaTxt_(b[0]) || '').localeCompare(fechaTxt_(a[0]) || ''); });
+  sh.clearContents();
+  sh.getRange(1, 1, 1, DRV_COLS.length).setValues([DRV_COLS]);
+  if (filas.length) {
+    sh.getRange(2, 1, filas.length, 2).setNumberFormat('@');  // fecha y hora como texto, en hora de Argentina
+    sh.getRange(2, 1, filas.length, DRV_COLS.length).setValues(filas.map(function (r) { return r.map(function (v) { return esFecha_(v) ? Utilities.formatDate(v, tz, 'dd/MM/yyyy HH:mm') : v; }); }));
+  }
+  sh.setFrozenRows(1);
+  props.setProperty('DRV', JSON.stringify(DRV));
+  props.setProperty('DRV_DESDE', Utilities.formatDate(new Date(ahora.getTime() - 36e5), 'UTC', "yyyy-MM-dd'T'HH:mm:ss"));
+  return { nuevos: nuevos, falta: falta, pdv: Object.keys(DRV).length, sinCod: sinCod, desde: desdeIso.slice(8, 10) + '/' + desdeIso.slice(5, 7) };
+}
+
+/** Nombres de las carpetas desde la de contratos (sin incluirla) hasta esta; null si no está adentro. */
+function rutaBajo_(carpeta, raiz, cache) {
+  var id = carpeta.getId();
+  if (id === raiz) return [];
+  if (Object.prototype.hasOwnProperty.call(cache, id)) return cache[id];
+  cache[id] = null;  // evita vueltas infinitas
+  var ps = carpeta.getParents(), r = null;
+  while (ps.hasNext() && !r) r = rutaBajo_(ps.next(), raiz, cache);
+  cache[id] = r ? r.concat([carpeta.getName()]) : null;
+  return cache[id];
+}
+
+/** "24/12/2026 11:30" o fecha -> "2026-12-24" */
+function fechaTxt_(v) {
+  if (esFecha_(v)) return Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  var m = String(v || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  return m ? m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2) : null;
 }
 
 /** Borra el contenido de las 5 bases (no toca contratos, usuarios ni historial) para pegar las nuevas en A1. */
@@ -858,8 +964,11 @@ function filtrar_(u, pdv) {
 }
 
 function respuestaDatos_(u, D, token, USR) {
+  var pdv = filtrar_(u, D.pdv), todo = {}, drv = {};
+  try { todo = JSON.parse(PropertiesService.getScriptProperties().getProperty('DRV') || '{}'); } catch (e) {}
+  pdv.forEach(function (p) { if (todo[p.c]) drv[p.c] = todo[p.c]; });  // archivos subidos al Drive que falta leer, solo de sus PDV
   return { ok: true, token: token, perfil: { rol: u.rol, id: u.id, nombre: u.nombre, mesa: u.mesa },
-    vdr: etiquetas_(USR), meta: D.meta, pdv: filtrar_(u, D.pdv) };
+    vdr: etiquetas_(USR), meta: D.meta, pdv: pdv, drv: drv };
 }
 
 /* ================= sesión firmada ================= */

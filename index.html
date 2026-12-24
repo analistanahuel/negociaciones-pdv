@@ -386,6 +386,7 @@ let FIJOS=false; // los bultos fijos y lo entregado / pendiente de sin cargo sol
 let ALL=[],BY={},S={perfil:null,mesa:'',vdr:'',q:'',est:'',can:'',tag:'',neg:'',polo:false,sinct:false,sort:'ven'},LIM=60,lastView='resumen';
 
 function prep(p){
+  p.drv=DRV[p.c]||null;
   const v=pdt(p.ven);p.d=v?Math.round((v-T)/864e5):null;
   if(p.hb&&(p.d==null||p.d>=0)){const vv=pdt(p.hb.visto);p.d=vv?Math.min(-1,Math.round((vv-T)/864e5)):-1}  // se dio de baja antes del fin: cuenta desde la última vez que se vio
   p.e=p.d==null?'sin':p.d<0?'venc':p.d<=30?'v30':p.d<=90?'v90':'vig';
@@ -457,12 +458,14 @@ async function api(body){
 }
 const net=t=>{$('net').textContent=t||''};
 const hhmm=t=>new Date(t).toLocaleString('es-AR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+let DRV={};  // archivos subidos al Drive que falta leer, por código de cliente {n, f}
 function useData(res){
+  DRV=res.drv||{};
   S.perfil=res.perfil;if(res.vdr)PF.vdr=res.vdr;if(res.meta)META=res.meta;period();
   FIJOS=res.perfil?.rol==='ana';
   ALL=res.pdv||[];BY={};ALL.forEach(p=>{prep(p);BY[p.c]=p});prepFalta();fillSelects();fillMesa();fillVdr();
 }
-function keep(res){LS.set('tok',res.token);if(!LS.set('cache',{t:Date.now(),perfil:res.perfil,vdr:res.vdr,meta:res.meta,pdv:res.pdv}))LS.del('cache')}
+function keep(res){LS.set('tok',res.token);if(!LS.set('cache',{t:Date.now(),perfil:res.perfil,vdr:res.vdr,meta:res.meta,pdv:res.pdv,drv:res.drv||{}}))LS.del('cache')}
 async function login(P,pw){
   let res=await api({a:'login',rol:P.rol,id:P.id,clave:pw});
   if(!res.ok)throw new Error(res.error||'No se pudo entrar.');
@@ -489,7 +492,7 @@ function pedirClave(tok,primera){
   });
 }
 /* si hay una versión nueva publicada, recarga la página una sola vez para tomarla */
-const APPV=18;
+const APPV=19;
 function chkVer(){if(location.protocol!=='https:')return;
   fetch('sw.js?v='+Date.now(),{cache:'no-store'}).then(r=>r.text()).then(t=>{const m=t.match(/negpdv-v(\d+)/);
     if(m&&+m[1]>APPV&&sessionStorage.getItem('negpdv.rl')!==m[1]){sessionStorage.setItem('negpdv.rl',m[1]);location.reload()}}).catch(()=>{})}
@@ -548,10 +551,10 @@ function rResumen(){
   const showM=isJefe()&&!S.mesa;$('rMesaBlk').hidden=!showM;
   if(showM){const ml=mesasAll().map(m=>{const a=B.filter(p=>p.mesa===m);return{m,a,bu:sum(a,'bu')}}).sort((x,y)=>y.bu-x.bu),mm=Math.max(1,...ml.map(x=>x.bu));
     $('rMesa').innerHTML=ml.map(x=>{const k=e=>x.a.filter(p=>p.e===e).length;
-      return `<button class="hr" type="button" data-mesa="${esc(x.m)}"><b>${esc(x.m)} <span class="mut">· ${x.a.length} PDV${supName(x.m)?' · Sup. '+esc(supName(x.m)):''}</span></b><em>${fB(x.bu)}</em><small>${k('venc')} vencidos · ${k('v30')} vencen en 30 días · ${k('v90')} en 31–90 días · ${x.a.filter(p=>p.polo).length} en polo · ${x.a.filter(p=>p.flt).length} contratos a cargar</small><span class="bar"><i style="width:${(x.bu/mm*100).toFixed(1)}%"></i></span></button>`}).join('')}
+      return `<button class="hr" type="button" data-mesa="${esc(x.m)}"><b>${esc(x.m)} <span class="mut">· ${x.a.length} PDV${supName(x.m)?' · Sup. '+esc(supName(x.m)):''}</span></b><em>${fB(x.bu)}</em><small>${k('venc')} vencidos · ${k('v30')} vencen en 30 días · ${k('v90')} en 31–90 días · ${x.a.filter(p=>p.polo).length} en polo · ${x.a.filter(aCargar).length} contratos a cargar</small><span class="bar"><i style="width:${(x.bu/mm*100).toFixed(1)}%"></i></span></button>`}).join('')}
   $('rSub').textContent=isProm()?`Hola ${(S.perfil.nombre||'').split(' ')[0]} · ${B.length} PDV con negociación`:`${B.length} PDV con negociación · ${scope()}`;
   const K=[['PDV con negociación',B.length,{}],['Vencidos',nv,{est:'venc'},'cr'],['Vencen en 30 días',n30,{est:'v30'},'cr'],['Vencen en 31–90 días',n90,{est:'v90'},'am'],['En polo gastronómico',np,{polo:true}],['Bultos '+PER,fB(sum(B,'bu')),{sort:'bu'}]];
-  if(!isProm()){const nf=B.filter(p=>p.flt).length;K.push(['Contratos a cargar al Drive',nf,'faltan',nf?'am':''])}
+  if(!isProm()){const nf=B.filter(aCargar).length;K.push(['Contratos a cargar al Drive',nf,'faltan',nf?'am':''])}
   $('rKpi').innerHTML=K.map((k,i)=>`<button type="button" class="${k[3]||''}" data-k="${i}"><b>${typeof k[1]==='number'?fB(k[1]):k[1]}</b><span>${k[0]}</span></button>`).join('');
   $('rKpi').onclick=e=>{const b=e.target.closest('button');if(!b)return;const f=K[+b.dataset.k][2];if(typeof f==='string')location.hash=f;else goFilter(f)};
   const nx=B.filter(p=>!p.hb&&(p.e==='venc'||p.e==='v30'||p.e==='v90')).sort((a,b)=>a.d-b.d).slice(0,6);
@@ -620,9 +623,17 @@ const ANX=/^(anexo|modificaci[oó]n)/i;
 const FGR=[['sin','Sin contrato en el Drive','No hay ningún documento del PDV en el Drive.'],
   ['ven','Contrato vencido: falta la renovación','El contrato del Drive ya venció pero la negociación sigue vigente en Chess.'],
   ['anx','Solo anexos: falta el contrato base','En el Drive hay anexos pero no el contrato que los origina.'],
-  ['inc','Contrato incompleto o sin ubicar','Falta una parte del contrato o no se encontró el archivo.']];
+  ['inc','Contrato incompleto o sin ubicar','Falta una parte del contrato o no se encontró el archivo.'],
+  ['sub','Subido al Drive, falta leer','Ya subieron un archivo a la carpeta de contratos. Falta que el analista lo lea y lo cargue en la app; después sale de la lista.']];
+const drvTxt=d=>`${d.n===1?'un archivo':d.n+' archivos'}${d.f?' el '+fD(d.f):''}`;
+const aCargar=p=>p.flt&&p.flt.k!=='sub';  // lo que todavía hay que subir al Drive
 let CAD={};
 function falta(p){
+  const r=falta0(p);
+  if(r&&p.drv)return{k:'sub',antes:r.k,txt:`Subieron ${drvTxt(p.drv)}. Falta leerlo y cargarlo en la app (antes: ${r.sh}).`,sh:`subido al Drive ${p.drv.f?'el '+fD(p.drv.f):''}, falta leer`};
+  return r;
+}
+function falta0(p){
   if(/anulad/i.test(p.mesa||''))return null;
   const cts=p.cts||[],m=cts[p.mi??0],pe=p.pend||[];
   if(p.hb&&!pe.length)return null;  // la negociación ya no está en Chess: no hace falta pedir contrato
@@ -645,20 +656,21 @@ function fRow(p){const f=p.flt;
   return `<button class="row nodate" type="button" data-c="${p.c}"><span class="rm"><b>${esc(p.nm)}</b><small>#${p.c}${p.loc?' · '+esc(p.loc):''}${p.vdr!=null?' · '+esc(vName(p.vdr)):''}</small><small class="why">${esc(f.txt)}</small>${f.cad?'<span class="chips"><span class="chip">Cadena</span></span>':''}</span><span class="rr">${pill(p)}<small>${fB(p.bu)} bultos</small></span></button>`}
 function rFaltan(){
   const a=fList(),byK=k=>a.filter(p=>p.flt.k===k).sort((x,y)=>(x.flt.cad-y.flt.cad)||((x.vdr??1e9)-(y.vdr??1e9))||x.nm.localeCompare(y.nm,'es'));
-  $('fTitle').textContent=a.length?`${a.length} PDV con contrato para cargar al Drive`:'No falta cargar ningún contrato';
+  const nc=a.filter(p=>p.flt.k!=='sub').length,ns=a.length-nc;
+  $('fTitle').textContent=nc?`${nc} PDV con contrato para cargar al Drive`+(ns?` · ${ns} ya subidos`:''):ns?`Todo subido al Drive · ${ns} para leer`:'No falta cargar ningún contrato';
   $('fSub').textContent=`${scope()} · hoy ${T.toLocaleDateString('es-AR')}`;
-  $('fKpi').innerHTML=FGR.map(([k,t])=>{const n=byK(k).length;return `<button type="button" class="${n&&k!=='inc'?'cr':''}" data-fg="${k}"><b>${n}</b><span>${esc(t)}</span></button>`}).join('');
+  $('fKpi').innerHTML=FGR.map(([k,t])=>{const n=byK(k).length;return `<button type="button" class="${n&&k!=='inc'&&k!=='sub'?'cr':''}" data-fg="${k}"><b>${n}</b><span>${esc(t)}</span></button>`}).join('');
   $('fShare').hidden=!a.length;$('fShTxt').hidden=!a.length||!!S.vdr;
   $('fList').innerHTML=a.length?FGR.map(([k,t,d])=>{const l=byK(k);if(!l.length)return '';
     return `<div class="grp" id="fg-${k}"><div class="bh"><h3>${esc(t)}</h3><span class="mut">${l.length} PDV</span></div><p class="mut" style="margin:4px 0 0;font-size:14px">${esc(d)}</p>${l.map(fRow).join('')}</div>`}).join('')
     :'<p class="empty">Todos los PDV de este filtro tienen su contrato en el Drive.</p>';
 }
 function fTexto(){
-  const a=fList(),g={};a.forEach(p=>{const k=p.vdr==null?'':String(p.vdr);(g[k]=g[k]||[]).push(p)});
+  const a=fList().filter(aCargar),ns=fList().length-a.length,g={};a.forEach(p=>{const k=p.vdr==null?'':String(p.vdr);(g[k]=g[k]||[]).push(p)});
   let t=`Contratos que faltan cargar al Drive · ${scope()} · ${T.toLocaleDateString('es-AR')}\n`;
   Object.keys(g).sort((x,y)=>(x===''?1e9:+x)-(y===''?1e9:+y)).forEach(k=>{const l=g[k].sort((x,y)=>x.nm.localeCompare(y.nm,'es'));
     t+=`\n*${k===''?'Sin VDR':vName(+k)}* (${l.length})\n`+l.map(p=>`- #${p.c} ${p.nm}: ${p.flt.sh}`).join('\n')+'\n'});
-  return t+'\nSubir el contrato firmado completo (todas las hojas) a la carpeta de la mesa en ACUERDOS VIFOOD.';
+  return t+(ns?`\nYa subidos (falta leerlos): ${ns} PDV.\n`:'')+'\nSubir el contrato firmado completo (todas las hojas) a la carpeta de la mesa en ACUERDOS VIFOOD.';
 }
 async function fShare(){
   const t=fTexto();
@@ -678,6 +690,7 @@ const KDA=[['nvdr','Sin promotor',p=>p.vdr==null&&!anul(p),'am','No tienen VDR: 
   ['anu','Anulados con negociación',p=>anul(p),'am','No están en el padrón o figuran anulados. Solo los ven el jefe y vos.'],
   ['tmp','Temporada asignada',p=>p.asig&&/temporada/i.test(p.asig),'','VDR 998 asignado al promotor con más PDV de la localidad.'],
   ['rea','Reasignados a mano',p=>p.asig&&!/temporada/i.test(p.asig),'','Cargados en REASIGNAR.'],
+  ['drv','Subidos al Drive, falta leer',p=>!!p.drv,'','Archivos nuevos en la carpeta de contratos que todavía no se cargaron en la app.'],
   ['hb','Ya no están en Chess',p=>!!p.hb,'','Vencidos que desaparecieron de la plantilla (historial).'],
   ['nneg','Negociación sin descuento ni bultos',p=>p.e!=='sin'&&!p.hb&&!(p.dsc||[]).length&&!p.fij.length&&!(p.bf>0)&&!p.var.length,'am','Están en Chess pero sin descuento en factura ni bultos.'],
   ['nvta','Sin compra en el período',p=>['v30','v90','vig'].includes(p.e)&&!p.hb&&!(p.bu>0),'am','Tienen negociación vigente y no compraron nada en el período.'],
@@ -878,6 +891,7 @@ function openDet(cod){
     <section><h3>Qué se le pide al PDV</h3>${pide(cts,main)}
       ${p.pend.map(x=>`<div class="note cr"><b>Pendiente (${esc(x.mes||'')}): ${esc(x.est)}.</b> ${esc(x.com||'')}${x.url?` <a href="${esc(x.url)}" target="_blank" rel="noopener">Abrir carpeta ↗</a>`:''}</div>`).join('')}
       ${p.flt&&p.flt.k==='anx'?`<div class="note cr"><b>Falta cargar al Drive el contrato base.</b> ${esc(p.flt.txt)}</div>`:''}
+      ${p.drv?`<div class="note"><b>Subieron ${esc(drvTxt(p.drv))} al Drive.</b> Todavía no se leyó: lo que se ve acá es lo cargado antes.</div>`:''}
     </section>
     <section><h3>${p.hb?'Qué incluía la última negociación':'Qué incluye la negociación (Chess)'}</h3>
       <div class="ntp${FIJOS?'':' n2'}">${[['Descuento en factura',p.dsc?.length?p.dsc.length+(p.dsc.length===1?' grupo':' grupos'):null],FIJOS&&['Bultos fijos',p.fij.length?fB(sum(p.fij,'f'))+' bultos':(p.bf>0?fB(p.bf)+' bultos':null)],['Bultos variables',p.var.length?p.var.length+(p.var.length===1?' grupo':' grupos'):null]].filter(Boolean).map(([t,v])=>`<div class="${v?'si':'no'}"><span>${t}</span><b>${v||'No tiene'}</b></div>`).join('')}</div>
