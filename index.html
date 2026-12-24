@@ -492,7 +492,7 @@ function pedirClave(tok,primera){
   });
 }
 /* si hay una versión nueva publicada, recarga la página una sola vez para tomarla */
-const APPV=19;
+const APPV=20;
 function chkVer(){if(location.protocol!=='https:')return;
   fetch('sw.js?v='+Date.now(),{cache:'no-store'}).then(r=>r.text()).then(t=>{const m=t.match(/negpdv-v(\d+)/);
     if(m&&+m[1]>APPV&&sessionStorage.getItem('negpdv.rl')!==m[1]){sessionStorage.setItem('negpdv.rl',m[1]);location.reload()}}).catch(()=>{})}
@@ -620,9 +620,12 @@ function goFilter(f){
 
 /* ---------- contratos que faltan cargar al Drive ---------- */
 const ANX=/^(anexo|modificaci[oó]n)/i;
+const PUN=/cuota [uú]nica|acci[oó]n (mundial|en redes)|activaci[oó]n/i;  // acuerdos de una sola vez (no son el contrato de la negociación)
+const puntual=c=>PUN.test(c.tipo||'');
+const soloPuntual=p=>{const c=p.cts||[];return c.length>0&&c.every(x=>ANX.test(x.tipo||'')||puntual(x))&&c.some(puntual)};
 const FGR=[['sin','Sin contrato en el Drive','No hay ningún documento del PDV en el Drive.'],
   ['ven','Contrato vencido: falta la renovación','El contrato del Drive ya venció pero la negociación sigue vigente en Chess.'],
-  ['anx','Solo anexos: falta el contrato base','En el Drive hay anexos pero no el contrato que los origina.'],
+  ['anx','Solo anexos o acuerdos puntuales: falta el contrato base','En el Drive hay anexos o acuerdos de una sola vez (ej. Acción Mundial) pero no el contrato de la negociación.'],
   ['inc','Contrato incompleto o sin ubicar','Falta una parte del contrato o no se encontró el archivo.'],
   ['sub','Subido al Drive, falta leer','Ya subieron un archivo a la carpeta de contratos. Falta que el analista lo lea y lo cargue en la app; después sale de la lista.']];
 const drvTxt=d=>`${d.n===1?'un archivo':d.n+' archivos'}${d.f?' el '+fD(d.f):''}`;
@@ -644,6 +647,8 @@ function falta0(p){
     return{k:'sin',cad,txt:pt||(cad?`Sucursal de cadena (${p.r}): puede que el acuerdo sea de la cadena; confirmar si hay contrato propio.`:`No hay contrato en el Drive${p.ven?'; la negociación en Chess va hasta el '+fD(p.ven):''}.`),
       sh:pt?(pe[0].est||'pendiente').toLowerCase():cad?'sin contrato (sucursal de cadena: confirmar si tiene contrato propio)':'sin contrato'}}
   if(pe.length)return{k:'inc',txt:pt,sh:(pe[0].est||'contrato incompleto').toLowerCase()};
+  if(soloPuntual(p)){const u=[...cts].sort((a,b)=>String(b.fa||'').localeCompare(String(a.fa||'')))[0];
+    return{k:'anx',txt:`Solo hay ${cts.length===1?'un acuerdo puntual':cts.length+' acuerdos puntuales o anexos'} (el último: ${u.tipo||'acuerdo'}${u.vc?', venció el '+fD(u.vc):''}). Falta el contrato de la negociación de Chess${p.ini&&p.ven?' ('+fD(p.ini)+' → '+fD(p.ven)+')':''}.`,sh:'falta el contrato de la negociación (solo hay un acuerdo puntual)'}}
   if(cts.every(c=>ANX.test(c.tipo||''))){const u=[...cts].sort((a,b)=>String(b.fa||'').localeCompare(String(a.fa||'')))[0];
     return{k:'anx',txt:`Solo hay ${cts.length===1?'un anexo':cts.length+' anexos'} (el último: ${u.tipo||'anexo'}${u.fa?', '+fD(u.fa):''}). Falta el contrato base.`,sh:'falta el contrato base (solo hay anexos)'}}
   if(m&&m.vc&&p.ven){const vc=pdt(m.vc),ve=pdt(p.ven);
@@ -869,7 +874,7 @@ function openDet(cod){
   const cts=p.cts,mi=p.mi??0,main=cts[mi];
   const ini=pdt(p.ini),ven=pdt(p.ven);
   const el=ini&&ven&&ven>ini&&!p.hb?Math.min(1,Math.max(0,(T-ini)/(ven-ini))):null;
-  const ctrlNote={'Fechas distintas':`El contrato vence ${main?.vc?'el '+fD(main.vc):'en otra fecha'} y Chess el ${fD(p.ven)}: confirmar cuál rige.`,'Contrato vencido; negociación activa en Chess':`El contrato ya venció${main?.vc?' ('+fD(main.vc)+')':''} pero la negociación sigue activa en Chess. Si se renovó, falta cargar el contrato nuevo al Drive.`,'Contrato sin fecha de vencimiento':'El contrato no tiene fecha de vencimiento: rige la fecha de Chess.'}[p.ctrl];
+  const ctrlNote=soloPuntual(p)&&p.e!=='sin'&&!p.hb?`El único documento en el Drive es ${(cts.length===1?'un acuerdo puntual: ':'de acuerdos puntuales o anexos; el principal: ')+(main?.tipo||'')}${main?.vc?(pdt(main.vc)<T?', que venció el ':', que vence el ')+fD(main.vc):''}. No es el contrato de la negociación de Chess (${fD(p.ini)} → ${fD(p.ven)}): falta cargarlo al Drive.`:{'Fechas distintas':`El contrato vence ${main?.vc?'el '+fD(main.vc):'en otra fecha'} y Chess el ${fD(p.ven)}: confirmar cuál rige.`,'Contrato vencido; negociación activa en Chess':`El contrato ya venció${main?.vc?' ('+fD(main.vc)+')':''} pero la negociación sigue activa en Chess. Si se renovó, falta cargar el contrato nuevo al Drive.`,'Contrato sin fecha de vencimiento':'El contrato no tiene fecha de vencimiento: rige la fecha de Chess.'}[p.ctrl];
   const mv=(p.m||[]).map(x=>x||0).slice(0,NC||undefined),last3=mv.slice(-3).reduce((a,b)=>a+b,0),prev3=mv.slice(-6,-3).reduce((a,b)=>a+b,0);
   const tr=prev3>0?(last3/prev3-1):null,nm=mv.filter(x=>x>0).length,sm=mv.reduce((a,b)=>a+b,0);
   const cat=[['Cerveza',p.bc,'--s1'],['UNG',p.bun,'--s2'],['Aguas',p.bag,'--s3'],['Otros',p.bot,'--s4']],ct=cat.reduce((a,x)=>a+(x[1]||0),0)||1;
@@ -890,7 +895,7 @@ function openDet(cod){
     ${p.asig?`<div class="note">${esc(p.asig)} a ${esc(vName(p.vdr))}${p.loc?' ('+esc(p.loc)+')':''}.</div>`:''}
     <section><h3>Qué se le pide al PDV</h3>${pide(cts,main)}
       ${p.pend.map(x=>`<div class="note cr"><b>Pendiente (${esc(x.mes||'')}): ${esc(x.est)}.</b> ${esc(x.com||'')}${x.url?` <a href="${esc(x.url)}" target="_blank" rel="noopener">Abrir carpeta ↗</a>`:''}</div>`).join('')}
-      ${p.flt&&p.flt.k==='anx'?`<div class="note cr"><b>Falta cargar al Drive el contrato base.</b> ${esc(p.flt.txt)}</div>`:''}
+      ${p.flt&&p.flt.k==='anx'&&!soloPuntual(p)?`<div class="note cr"><b>Falta cargar al Drive el contrato base.</b> ${esc(p.flt.txt)}</div>`:''}
       ${p.drv?`<div class="note"><b>Subieron ${esc(drvTxt(p.drv))} al Drive.</b> Todavía no se leyó: lo que se ve acá es lo cargado antes.</div>`:''}
     </section>
     <section><h3>${p.hb?'Qué incluía la última negociación':'Qué incluye la negociación (Chess)'}</h3>
