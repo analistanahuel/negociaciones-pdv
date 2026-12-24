@@ -30,6 +30,7 @@ var HOJAS = {
   CON: 'CONTRATOS', PEN: 'PENDIENTES', POLO: 'POLO', MESAS: 'MESAS', REA: 'REASIGNAR',
   USR: 'USUARIOS', CFG: 'CONFIG', APP: 'APP', HIS: 'HISTORIAL', VEND: 'VENDEDORES', CAN: 'CANALES'
 };
+var VERSION_ = '24/12 (historial con fechas fijas)';  // se muestra al actualizar, para saber qué código está pegado
 var HIS_COLS = ['Cod cliente', 'Razón social', 'Fantasía', 'VDR', 'Mesa', 'Fecha inicio', 'Fecha fin', 'Descuentos', 'Bultos variables', 'Primera vez visto', 'Última vez visto'];
 var TOKEN_DIAS = 60;   // la sesión dura 60 días en el celular
 var MAX_FALLOS = 5;    // intentos fallidos antes de bloquear 15 minutos
@@ -51,7 +52,7 @@ function onOpen() {
 function actualizarApp() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var r = procesar_();
-  var msg = 'Listo: ' + r.pdv + ' PDV con negociación · venta ' + r.meses + (r.avisos.length ? '\n\nRevisar:\n- ' + r.avisos.join('\n- ') : '');
+  var msg = 'Listo: ' + r.pdv + ' PDV con negociación · venta ' + r.meses + (r.avisos.length ? '\n\nRevisar:\n- ' + r.avisos.join('\n- ') : '') + '\n\nVersión del script: ' + VERSION_;
   try { SpreadsheetApp.getUi().alert('Datos de la app actualizados', msg, SpreadsheetApp.getUi().ButtonSet.OK); }
   catch (e) { ss.toast(msg, 'Negociaciones PDV', 10); }
 }
