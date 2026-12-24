@@ -160,7 +160,9 @@ function mesCarpeta_(nombre) {
 
 /** Códigos de cliente de una carpeta o archivo que empieza con el código ("19111-bios", "17287 (vazquez) y 19108 (diaz)"). */
 function codigos_(nombre) {
-  var s = String(nombre || ''), m = s.match(/^\s*(\d{2,6})\s*(?:[-–_(]|\s[A-Za-zÁÉÍÓÚÑáéíóúñ(]|\s+\d{2,6}\b)/);
+  var s = String(nombre || ''), solo = s.match(/^\s*(\d{3,6})\s*$/);
+  if (solo) return +solo[1] >= 2020 && +solo[1] <= 2035 ? '' : solo[1];  // carpeta que es solo el código ("13003")
+  var m = s.match(/^\s*(\d{2,6})\s*(?:[-–_(]|\s[A-Za-zÁÉÍÓÚÑáéíóúñ(]|\s+\d{2,6}\b)/);
   if (!m || mesCarpeta_(s)) return '';
   var l = [m[1]];
   (s.slice(s.indexOf(m[1]) + m[1].length).match(/\b\d{3,6}\b/g) || []).forEach(function (x) { var n = +x; if (!(n >= 2020 && n <= 2035) && l.indexOf(x) < 0) l.push(x); });
