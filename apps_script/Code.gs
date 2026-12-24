@@ -30,7 +30,7 @@ var HOJAS = {
   CON: 'CONTRATOS', PEN: 'PENDIENTES', POLO: 'POLO', MESAS: 'MESAS', REA: 'REASIGNAR',
   USR: 'USUARIOS', CFG: 'CONFIG', APP: 'APP', HIS: 'HISTORIAL', VEND: 'VENDEDORES', CAN: 'CANALES', DRV: 'DRIVE NUEVOS'
 };
-var VERSION_ = '24/12 (historial con fechas fijas + revisión del Drive por carpetas)';  // se muestra al actualizar, para saber qué código está pegado
+var VERSION_ = '24/12 (historial con fechas fijas + revisión del Drive por carpetas, también meses viejos)';  // se muestra al actualizar, para saber qué código está pegado
 var HIS_COLS = ['Cod cliente', 'Razón social', 'Fantasía', 'VDR', 'Mesa', 'Fecha inicio', 'Fecha fin', 'Descuentos', 'Bultos variables', 'Primera vez visto', 'Última vez visto'];
 var TOKEN_DIAS = 60;   // la sesión dura 60 días en el celular
 var MAX_FALLOS = 5;    // intentos fallidos antes de bloquear 15 minutos
@@ -91,10 +91,11 @@ function revisarDrive_() {
   var cfg = {}; leerTabla_(HOJAS.CFG, true).forEach(function (o) { var k = norm_(col_(o, ['Clave'])); if (k) cfg[k] = col_(o, ['Valor']); });
   var raiz = String(cfg['carpeta de contratos'] || CARPETA_CONTRATOS_).replace(/.*folders\//, '').replace(/[?#].*$/, '').trim();
   var desdeIso = props.getProperty('DRV_DESDE2') || '2026-12-01T03:00:00Z', desde = new Date(desdeIso);
-  // se recorren las carpetas de los últimos meses (los archivos que suben otros no aparecen en la búsqueda de Drive)
+  // se recorren las carpetas (los archivos que suben otros no aparecen en la búsqueda de Drive): completas las de los últimos
+  // ~3 meses; de las más viejas (este año y el anterior) solo lo suelto y las subcarpetas nuevas
   var corte = new Date(desde.getTime() - 100 * 864e5);
   var ctx = { t0: Date.now(), desde: desde.getTime(), cutYM: corte.getFullYear() * 12 + corte.getMonth() + 1, cutY: corte.getFullYear(),
-    cargados: {}, archivos: [], carpetas: {}, cortado: false };
+    minY: ahora.getFullYear() - 1, cargados: {}, archivos: [], carpetas: {}, cortado: false };
   leerTabla_(HOJAS.CON, true).forEach(function (o) { var m = String(col_(o, ['Link']) || '').match(/[-\w]{25,}/); if (m) ctx.cargados[m[0]] = 1; });
   var ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName(HOJAS.DRV) || ss.insertSheet(HOJAS.DRV);
   var prev = {}, orden = [];
@@ -102,7 +103,7 @@ function revisarDrive_() {
     var id = txt_(col_(o, ['Id'])); if (!id) return;
     prev[id] = DRV_COLS.map(function (c) { var v = col_(o, [c]); return v == null ? '' : v; }); orden.push(id);
   });
-  recorrer_(DriveApp.getFolderById(raiz), [], ctx);
+  recorrer_(DriveApp.getFolderById(raiz), [], ctx, false);
   var nuevos = 0;
   ctx.archivos.forEach(function (a) {
     var fila = prev[a.id];
@@ -169,7 +170,9 @@ function codigos_(nombre) {
   return l.join(' ');
 }
 
-function recorrer_(carpeta, ruta, ctx) {
+/** Recorre la carpeta. En las carpetas de meses viejos ("livianas") solo mira los archivos sueltos y entra a las subcarpetas
+ *  creadas después de la última revisión (un contrato nuevo subido tarde en la carpeta del mes en que se firmó). */
+function recorrer_(carpeta, ruta, ctx, liviano) {
   if (Date.now() - ctx.t0 > 270000) { ctx.cortado = true; return; }
   var cid = carpeta.getId(), lista = [], fit = carpeta.getFiles(), codCarpeta = '';
   for (var i = ruta.length - 1; i >= 0 && !codCarpeta; i--) codCarpeta = codigos_(ruta[i]);
@@ -182,12 +185,16 @@ function recorrer_(carpeta, ruta, ctx) {
   var sub = carpeta.getFolders(), anio = 0;
   ruta.forEach(function (n) { var y = String(n).match(/\b(20\d\d)\b/); if (y && !codigos_(n)) anio = +y[1]; });
   while (sub.hasNext()) {
+    if (Date.now() - ctx.t0 > 270000) { ctx.cortado = true; return; }
     var c = sub.next(), n = c.getName();
     if (!ruta.length && !/^MESA\b/i.test(n)) continue;  // solo las carpetas de cada mesa
     var mes = mesCarpeta_(n), y = String(n).match(/\b(20\d\d)\b/), yy = y && !codigos_(n) ? +y[1] : 0, ya = yy || anio;
-    if (yy && yy < ctx.cutY) continue;                          // años viejos
-    if (mes && ya && ya * 12 + mes < ctx.cutYM) continue;       // meses viejos
-    recorrer_(c, ruta.concat([n]), ctx);
+    if (yy && yy < ctx.minY) continue;                                         // años de antes del año pasado: no
+    var viejo = (yy && yy < ctx.cutY) || (mes && ya && ya * 12 + mes < ctx.cutYM);
+    if (liviano || viejo) {
+      if (c.getDateCreated().getTime() > ctx.desde) recorrer_(c, ruta.concat([n]), ctx, false);  // carpeta nueva: completa
+      else if (mes || yy) recorrer_(c, ruta.concat([n]), ctx, true);                        // mes o año viejo: liviano
+    } else recorrer_(c, ruta.concat([n]), ctx, false);
   }
 }
 
