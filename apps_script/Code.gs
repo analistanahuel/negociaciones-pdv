@@ -30,7 +30,7 @@ var HOJAS = {
   CON: 'CONTRATOS', PEN: 'PENDIENTES', POLO: 'POLO', MESAS: 'MESAS', REA: 'REASIGNAR',
   USR: 'USUARIOS', CFG: 'CONFIG', APP: 'APP', HIS: 'HISTORIAL', VEND: 'VENDEDORES', CAN: 'CANALES', DRV: 'DRIVE NUEVOS'
 };
-var VERSION_ = '24/12 (historial con fechas fijas + revisión del Drive)';  // se muestra al actualizar, para saber qué código está pegado
+var VERSION_ = '24/12 (historial con fechas fijas + revisión del Drive por carpetas)';  // se muestra al actualizar, para saber qué código está pegado
 var HIS_COLS = ['Cod cliente', 'Razón social', 'Fantasía', 'VDR', 'Mesa', 'Fecha inicio', 'Fecha fin', 'Descuentos', 'Bultos variables', 'Primera vez visto', 'Última vez visto'];
 var TOKEN_DIAS = 60;   // la sesión dura 60 días en el celular
 var MAX_FALLOS = 5;    // intentos fallidos antes de bloquear 15 minutos
@@ -63,13 +63,13 @@ function actualizarApp() {
 /* ================= contratos subidos al Drive ================= */
 
 var CARPETA_CONTRATOS_ = '1bbIFeeztK2flUMZFmquFLi6WPRAlu8E_';  // ACUERDOS VIFOOD (se puede cambiar en CONFIG: "Carpeta de contratos")
-var DRV_COLS = ['Subido', 'Modificado', 'Mesa', 'Carpeta', 'Archivo', 'Cod cliente', 'Subido por', 'Estado', 'Link', 'Id'];
+var DRV_COLS = ['Subido', 'Modificado', 'Mesa', 'Carpeta', 'Archivo', 'Cod cliente', 'Subido por', 'Estado', 'Link', 'Id', 'Carpeta Id'];
 var DRV_FALTA_ = 'Falta leer', DRV_OK_ = 'Ya está en CONTRATOS';
 
 /** Menú: busca los archivos nuevos en la carpeta de contratos y los anota en DRIVE NUEVOS. */
 function revisarDrive() {
   var r = revisarDrive_(), ss = SpreadsheetApp.getActiveSpreadsheet();
-  var msg = r.nuevos + ' archivos nuevos desde el ' + r.desde + '.\n' + r.falta + ' archivos (' + r.pdv + ' PDV) esperan que se lean y se carguen en CONTRATOS.' +
+  var msg = r.nuevos + ' archivos nuevos desde el ' + r.desde + '.\n' + (r.cortado ? 'No llegó a revisar todas las carpetas (tardó mucho): volvé a correrlo.\n' : '') + r.falta + ' archivos (' + r.pdv + ' PDV) esperan que se lean y se carguen en CONTRATOS.' +
     (r.sinCod ? '\n' + r.sinCod + ' sin código de cliente: completalo en la columna "Cod cliente" de DRIVE NUEVOS.' : '') +
     '\n\nLa app ya los muestra en "Contratos a cargar" como "Subido al Drive, falta leer".';
   try { SpreadsheetApp.getUi().alert('Contratos subidos al Drive', msg, SpreadsheetApp.getUi().ButtonSet.OK); }
@@ -90,70 +90,110 @@ function revisarDrive_() {
   var props = PropertiesService.getScriptProperties(), tz = Session.getScriptTimeZone(), ahora = new Date();
   var cfg = {}; leerTabla_(HOJAS.CFG, true).forEach(function (o) { var k = norm_(col_(o, ['Clave'])); if (k) cfg[k] = col_(o, ['Valor']); });
   var raiz = String(cfg['carpeta de contratos'] || CARPETA_CONTRATOS_).replace(/.*folders\//, '').replace(/[?#].*$/, '').trim();
-  var desdeIso = props.getProperty('DRV_DESDE') || '2026-12-20T00:00:00';
-  // archivos ya cargados en CONTRATOS (por el id del link)
-  var cargados = {};
-  leerTabla_(HOJAS.CON, true).forEach(function (o) { var m = String(col_(o, ['Link']) || '').match(/[-\w]{25,}/); if (m) cargados[m[0]] = 1; });
-  // lo que ya estaba anotado
+  var desdeIso = props.getProperty('DRV_DESDE2') || '2026-12-01T03:00:00Z', desde = new Date(desdeIso);
+  // se recorren las carpetas de los últimos meses (los archivos que suben otros no aparecen en la búsqueda de Drive)
+  var corte = new Date(desde.getTime() - 100 * 864e5);
+  var ctx = { t0: Date.now(), desde: desde.getTime(), cutYM: corte.getFullYear() * 12 + corte.getMonth() + 1, cutY: corte.getFullYear(),
+    cargados: {}, archivos: [], carpetas: {}, cortado: false };
+  leerTabla_(HOJAS.CON, true).forEach(function (o) { var m = String(col_(o, ['Link']) || '').match(/[-\w]{25,}/); if (m) ctx.cargados[m[0]] = 1; });
   var ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName(HOJAS.DRV) || ss.insertSheet(HOJAS.DRV);
   var prev = {}, orden = [];
   aObjetos_(sh.getDataRange().getValues()).forEach(function (o) {
     var id = txt_(col_(o, ['Id'])); if (!id) return;
     prev[id] = DRV_COLS.map(function (c) { var v = col_(o, [c]); return v == null ? '' : v; }); orden.push(id);
   });
-  var cache = {}, nuevos = 0;
-  var it = DriveApp.searchFiles("modifiedDate > '" + desdeIso + "' and trashed = false and mimeType != 'application/vnd.google-apps.folder'");
-  while (it.hasNext()) {
-    var f = it.next(), ruta = null, ps = f.getParents();
-    while (ps.hasNext() && !ruta) ruta = rutaBajo_(ps.next(), raiz, cache);
-    if (!ruta) continue;
-    var id = f.getId(), cod = '';
-    // código de cliente: carpeta "12345 - NOMBRE" (con guion; "2026 Diciembre" no cuenta) o archivo que empiece igual
-    for (var i = ruta.length - 1; i >= 0 && !cod; i--) { var m = String(ruta[i]).match(/^\s*(\d{2,6})\s*[-–_]\s*\S/); if (m) cod = m[1]; }
-    if (!cod) { var mf = f.getName().match(/^\s*(\d{2,6})\s*[-–_]\s*[A-Za-zÁÉÍÓÚÑáéíóúñ]/); if (mf) cod = mf[1]; }
-    var quien = ''; try { var ow = f.getOwner(); quien = ow ? (ow.getName() || ow.getEmail()) : ''; } catch (e) {}
-    var fila = prev[id];
-    if (!fila) { fila = new Array(DRV_COLS.length); prev[id] = fila; orden.push(id); nuevos++;
-      fila[0] = Utilities.formatDate(f.getDateCreated(), tz, 'dd/MM/yyyy HH:mm'); fila[5] = cod; fila[7] = DRV_FALTA_; }
-    fila[1] = Utilities.formatDate(f.getLastUpdated(), tz, 'dd/MM/yyyy HH:mm');
-    fila[2] = String(ruta[0] || '').replace(/^MESA\s+/i, '');
-    fila[3] = ruta.join(' / '); fila[4] = f.getName(); if (!fila[5]) fila[5] = cod; fila[6] = quien;
-    fila[8] = f.getUrl(); fila[9] = id;
-  }
-  // estado: si el archivo ya está en CONTRATOS; un estado escrito a mano (ej. "No es contrato") se respeta
+  recorrer_(DriveApp.getFolderById(raiz), [], ctx);
+  var nuevos = 0;
+  ctx.archivos.forEach(function (a) {
+    var fila = prev[a.id];
+    if (!fila) {
+      fila = new Array(DRV_COLS.length); prev[a.id] = fila; orden.push(a.id); nuevos++;
+      fila[0] = Utilities.formatDate(a.cr, tz, 'dd/MM/yyyy HH:mm'); fila[5] = a.cod; fila[7] = '';
+      var quien = ''; try { var ow = a.f.getOwner(); quien = ow ? (ow.getName() || ow.getEmail()) : ''; } catch (e) {}
+      fila[6] = quien;
+    }
+    fila[1] = Utilities.formatDate(a.f.getLastUpdated(), tz, 'dd/MM/yyyy HH:mm');
+    fila[2] = String(a.ruta[0] || '').replace(/^MESA\s+/i, '');
+    fila[3] = a.ruta.join(' / '); fila[4] = a.f.getName(); if (!fila[5]) fila[5] = a.cod;
+    fila[8] = a.f.getUrl(); fila[9] = a.id; fila[10] = a.carpeta;
+  });
+  // estado: ya está en CONTRATOS (el mismo archivo, u otra hoja del mismo contrato subida en la misma carpeta esos días);
+  // un estado escrito a mano (ej. "No es contrato") se respeta
   var DRV = {}, falta = 0, sinCod = 0;
   orden.forEach(function (id) {
-    var r = prev[id];
-    if (cargados[id]) r[7] = DRV_OK_; else if (!r[7]) r[7] = DRV_FALTA_;
+    var r = prev[id], est = String(r[7] || ''), cr = fechaHora_(r[0]) || 0;
+    var hermano = (ctx.carpetas[r[10]] || []).some(function (h) { return h.ok && Math.abs(h.cr - cr) <= 3 * 864e5; });
+    if (ctx.cargados[id] || hermano) r[7] = DRV_OK_;
+    else if (!est || est === DRV_OK_) r[7] = DRV_FALTA_;
     if (r[7] !== DRV_FALTA_) return;
     falta++;
-    var c = num_(r[5]); if (c == null) { sinCod++; return; }
-    var d = fechaTxt_(r[0]), x = DRV[c] || (DRV[c] = { n: 0, f: d });
-    x.n++; if (d && (!x.f || d > x.f)) x.f = d;
+    var cods = String(r[5] || '').match(/\d+/g);
+    if (!cods) { sinCod++; return; }
+    var d = fechaTxt_(r[0]);
+    cods.forEach(function (c) { var x = DRV[c] || (DRV[c] = { n: 0, f: d }); x.n++; if (d && (!x.f || d > x.f)) x.f = d; });
   });
-  var filas = orden.map(function (id) { return prev[id]; }).sort(function (a, b) { return (fechaTxt_(b[0]) || '').localeCompare(fechaTxt_(a[0]) || ''); });
+  var filas = orden.map(function (id) { return prev[id]; }).sort(function (a, b) { return (fechaHora_(b[0]) || 0) - (fechaHora_(a[0]) || 0); });
   sh.clearContents();
   sh.getRange(1, 1, 1, DRV_COLS.length).setValues([DRV_COLS]);
   if (filas.length) {
     sh.getRange(2, 1, filas.length, 2).setNumberFormat('@');  // fecha y hora como texto, en hora de Argentina
-    sh.getRange(2, 1, filas.length, DRV_COLS.length).setValues(filas.map(function (r) { return r.map(function (v) { return esFecha_(v) ? Utilities.formatDate(v, tz, 'dd/MM/yyyy HH:mm') : v; }); }));
+    sh.getRange(2, 6, filas.length, 1).setNumberFormat('@');
+    sh.getRange(2, 1, filas.length, DRV_COLS.length).setValues(filas.map(function (r) {
+      return r.map(function (v) { return esFecha_(v) ? Utilities.formatDate(v, tz, 'dd/MM/yyyy HH:mm') : (v == null ? '' : v); }); }));
   }
   sh.setFrozenRows(1);
   props.setProperty('DRV', JSON.stringify(DRV));
-  props.setProperty('DRV_DESDE', Utilities.formatDate(new Date(ahora.getTime() - 36e5), 'UTC', "yyyy-MM-dd'T'HH:mm:ss"));
-  return { nuevos: nuevos, falta: falta, pdv: Object.keys(DRV).length, sinCod: sinCod, desde: desdeIso.slice(8, 10) + '/' + desdeIso.slice(5, 7) };
+  // si no llegó a recorrer todo (tiempo), la próxima vez vuelve a mirar desde la misma fecha
+  if (!ctx.cortado) props.setProperty('DRV_DESDE2', new Date(ahora.getTime() - 36e5).toISOString());
+  return { nuevos: nuevos, falta: falta, pdv: Object.keys(DRV).length, sinCod: sinCod, cortado: ctx.cortado,
+    desde: Utilities.formatDate(desde, tz, 'dd/MM') };
 }
 
-/** Nombres de las carpetas desde la de contratos (sin incluirla) hasta esta; null si no está adentro. */
-function rutaBajo_(carpeta, raiz, cache) {
-  var id = carpeta.getId();
-  if (id === raiz) return [];
-  if (Object.prototype.hasOwnProperty.call(cache, id)) return cache[id];
-  cache[id] = null;  // evita vueltas infinitas
-  var ps = carpeta.getParents(), r = null;
-  while (ps.hasNext() && !r) r = rutaBajo_(ps.next(), raiz, cache);
-  cache[id] = r ? r.concat([carpeta.getName()]) : null;
-  return cache[id];
+var MESES_TXT_ = { ENERO: 1, FEBRERO: 2, MARZO: 3, ABRIL: 4, MAYO: 5, JUNIO: 6, JULIO: 7, AGOSTO: 8, SEPTIEMBRE: 9, SETIEMBRE: 9, OCTUBRE: 10, NOVIEMBRE: 11, DICIEMBRE: 12,
+  ENE: 1, FEB: 2, MAR: 3, ABR: 4, MAY: 5, JUN: 6, JUL: 7, AGO: 8, SEP: 9, SET: 9, OCT: 10, NOV: 11, DIC: 12 };
+
+/** Mes de una carpeta tipo "DICIEMBRE", "02_FEBRERO" o "2026 Diciembre" (solo el mes, sin otro texto); 0 si no es. */
+function mesCarpeta_(nombre) {
+  var s = String(nombre || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\d_\-\s.]+/g, ' ').replace(/\bDE\b/g, ' ').trim();
+  return MESES_TXT_[s] || 0;
+}
+
+/** Códigos de cliente de una carpeta o archivo que empieza con el código ("19111-bios", "17287 (vazquez) y 19108 (diaz)"). */
+function codigos_(nombre) {
+  var s = String(nombre || ''), m = s.match(/^\s*(\d{2,6})\s*(?:[-–_(]|\s[A-Za-zÁÉÍÓÚÑáéíóúñ(]|\s+\d{2,6}\b)/);
+  if (!m || mesCarpeta_(s)) return '';
+  var l = [m[1]];
+  (s.slice(s.indexOf(m[1]) + m[1].length).match(/\b\d{3,6}\b/g) || []).forEach(function (x) { var n = +x; if (!(n >= 2020 && n <= 2035) && l.indexOf(x) < 0) l.push(x); });
+  return l.join(' ');
+}
+
+function recorrer_(carpeta, ruta, ctx) {
+  if (Date.now() - ctx.t0 > 270000) { ctx.cortado = true; return; }
+  var cid = carpeta.getId(), lista = [], fit = carpeta.getFiles(), codCarpeta = '';
+  for (var i = ruta.length - 1; i >= 0 && !codCarpeta; i--) codCarpeta = codigos_(ruta[i]);
+  while (fit.hasNext()) {
+    var f = fit.next(), id = f.getId(), cr = f.getDateCreated();
+    lista.push({ cr: cr.getTime(), ok: !!ctx.cargados[id] });
+    if (cr.getTime() > ctx.desde && ruta.length) ctx.archivos.push({ f: f, id: id, cr: cr, ruta: ruta, carpeta: cid, cod: codCarpeta || codigos_(f.getName()) });
+  }
+  ctx.carpetas[cid] = lista;
+  var sub = carpeta.getFolders(), anio = 0;
+  ruta.forEach(function (n) { var y = String(n).match(/\b(20\d\d)\b/); if (y && !codigos_(n)) anio = +y[1]; });
+  while (sub.hasNext()) {
+    var c = sub.next(), n = c.getName();
+    if (!ruta.length && !/^MESA\b/i.test(n)) continue;  // solo las carpetas de cada mesa
+    var mes = mesCarpeta_(n), y = String(n).match(/\b(20\d\d)\b/), yy = y && !codigos_(n) ? +y[1] : 0, ya = yy || anio;
+    if (yy && yy < ctx.cutY) continue;                          // años viejos
+    if (mes && ya && ya * 12 + mes < ctx.cutYM) continue;       // meses viejos
+    recorrer_(c, ruta.concat([n]), ctx);
+  }
+}
+
+/** "24/12/2026 11:30" -> milisegundos (hora de Argentina) */
+function fechaHora_(v) {
+  if (esFecha_(v)) return v.getTime();
+  var m = String(v || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2}))?/);
+  return m ? Date.UTC(+m[3], +m[2] - 1, +m[1], (+m[4] || 0) + 3, +m[5] || 0) : null;
 }
 
 /** "24/12/2026 11:30" o fecha -> "2026-12-24" */
