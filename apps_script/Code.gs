@@ -418,6 +418,24 @@ function etiquetaMeses_(M) {
   return MES_TXT_[+a.slice(5) - 1] + ' ' + a.slice(0, 4) + ' a ' + MES_TXT_[+b.slice(5) - 1] + ' ' + b.slice(0, 4);
 }
 
+/** Mes (yyyy-MM) de una fecha de la planilla: fecha real o texto d/m/aaaa. */
+function mesDeFecha_(v, fd) {
+  if (esFecha_(v)) return fd(v, 'yyyy-MM');
+  var s = String(v == null ? '' : v).trim(), m;
+  if ((m = s.match(/^(\d{4})-(\d{2})/))) return m[1] + '-' + m[2];
+  if ((m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/))) return (m[3].length === 2 ? '20' + m[3] : m[3]) + '-' + ('0' + m[2]).slice(-2);
+  return null;
+}
+
+/** Categoría por el texto del rubro (Calibre de la base de sin cargo): igual que la app. */
+function categoriaTxt_(t) {
+  var u = String(t == null ? '' : t).toUpperCase();
+  if (/AGUA|\bECO\b/.test(u) && !/SABORIZ|H2O/.test(u)) return 'bag';
+  if (/GASEOSA|PEPSI|7 ?UP|MIRINDA|GATORADE|ISOTON|SABORIZ|H2O/.test(u)) return 'bun';
+  if (/CERVEZA|STELLA|CORONA|ANDES|QUILMES|BRAHMA|PATAGONIA|BUDWEISER|MICHELOB/.test(u)) return 'bc';
+  return 'bot';
+}
+
 function categoria_(un) {
   var s = String(un == null ? '' : un).toUpperCase().trim(), n = parseInt(s, 10);
   if (/CERVEZA/.test(s) || n === 1) return 'bc';
@@ -570,8 +588,22 @@ function construir_(T, fd, hoy) {
   if (!M.length) avisos.push('La pestaña VENTA está vacía o no tiene la columna Periodos.');
 
   // ---- sin cargo entregado: venta con 100% de bonificación (pestaña SIN CARGO, opcional) ----
-  var SC = {}, SCC = {}, hayScTab = (T.SC || []).length > 0, lc = null, lp = null;
+  var SC = {}, SCC = {}, hayScTab = (T.SC || []).length > 0, lc = null, lp = null, scDet = 0, scFuera = {};
   (T.SC || []).forEach(function (o) {
+    // base de sin cargo por comprobante (Fecha, Cod. Cliente, Calibre, Cantidad Sin Cargo): una fila por artículo entregado
+    if (Object.prototype.hasOwnProperty.call(o, 'cantidad sin cargo')) {
+      var cd = num_(col_(o, ['Cod. Cliente', 'Cod cliente', 'Cliente'])), bd = num_(col_(o, ['Cantidad Sin Cargo']));
+      var md = mesDeFecha_(col_(o, ['Fecha']), fd);
+      if (cd == null || !bd || !md) return;
+      if (!(md in Mi)) { scFuera[md] = 1; return; }
+      scDet++;
+      var ad = SC[cd] || (SC[cd] = M.map(function () { return null; }));
+      ad[Mi[md]] = (ad[Mi[md]] || 0) + bd;
+      var kd = categoriaTxt_(col_(o, ['Calibre', 'Categoría', 'Categoria']) || col_(o, ['Marca']) || col_(o, ['Descripción', 'Descripcion']));
+      var ccd = SCC[cd] || (SCC[cd] = {}), acd = ccd[kd] || (ccd[kd] = M.map(function () { return null; }));
+      acd[Mi[md]] = (acd[Mi[md]] || 0) + bd;
+      return;
+    }
     var cRaw = col_(o, ['Cod. Cliente', 'Cod cliente', 'Cliente']), pRaw = col_(o, ['Periodos', 'Período', 'Mes']);
     if (/total/i.test(String(cRaw || '')) || /total/i.test(String(pRaw || ''))) return;
     var c = cRaw == null ? lc : num_(cRaw), per = pRaw == null ? lp : periodo_(pRaw, fd);
@@ -588,6 +620,9 @@ function construir_(T, fd, hoy) {
       ac[Mi[per.mes]] = (ac[Mi[per.mes]] || 0) + b;
     }
   });
+
+  if (Object.keys(scFuera).length) avisos.push('SIN CARGO: hay entregas de meses que no están en VENTA (' + Object.keys(scFuera).sort().join(', ') + '); no se cuentan.');
+  if (hayScTab && !Object.keys(SC).length) avisos.push('SIN CARGO tiene datos pero no se pudo leer ninguna entrega: revisá que tenga las columnas Fecha, Cod. Cliente y Cantidad Sin Cargo (o la tabla dinámica de antes).');
 
   // ---- contratos y pendientes ----
   var C = {};
