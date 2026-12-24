@@ -240,7 +240,7 @@ function procesar_() {
     VEND: leerTabla_(HOJAS.VEND, true), CAN: leerTabla_(HOJAS.CAN, true)
   };
   var fd = fmtFecha_();
-  var D = construir_(T, fd, fd(new Date(), 'yyyy-MM-dd'));
+  var D = construir_(T, fd, Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd'));  // hoy según la hora del script (Argentina)
   var ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName(HOJAS.APP) || ss.insertSheet(HOJAS.APP);
   sh.clearContents();
   var rows = [['Cod cliente', 'VDR', 'Mesa', 'Datos (lo arma el script, no editar)']].concat(D.pdv.map(function (p) {
@@ -263,7 +263,8 @@ function procesar_() {
   return { pdv: D.pdv.length, meses: etiquetaMeses_(D.meta.meses), avisos: D.avisos };
 }
 
-function aFecha_(s) { if (!s) return ''; var p = String(s).split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); }
+// a las 12 del mediodía: así la fecha no se corre un día aunque el script y la planilla tengan distinta zona horaria
+function aFecha_(s) { if (!s) return ''; var p = String(s).split('-'); return new Date(+p[0], +p[1] - 1, +p[2], 12); }
 
 function leerApp_() {
   var sh = hoja_(HOJAS.APP), meta = PropertiesService.getScriptProperties().getProperty('META');
