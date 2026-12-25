@@ -925,7 +925,7 @@ function construir_(T, fd, hoy) {
     return r;
   });
 
-  if (sinPad) avisos.push(sinPad + ' clientes con negociación no están en el padrón: quedan como anulados y no se muestran en la app. Si alguno es nuevo, pegá el padrón actualizado.');
+  if (sinPad) avisos.push(sinPad + ' clientes con negociación no están en el padrón: quedan como anulados (los ve solo el jefe). Si alguno es nuevo, pegá el padrón actualizado.');
 
   // ---- temporada: se asigna al promotor con más PDV en la misma localidad ----
   var proms = {};

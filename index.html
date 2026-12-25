@@ -463,8 +463,7 @@ function useData(res){
   DRV=res.drv||{};
   S.perfil=res.perfil;if(res.vdr)PF.vdr=res.vdr;if(res.meta)META=res.meta;period();
   FIJOS=res.perfil?.rol==='ana';
-  ALL=(res.pdv||[]).filter(p=>!/anulad/i.test(p.mesa||''));BY={};  // los anulados (fuera del padrón) no se muestran
-  ALL.forEach(p=>{prep(p);BY[p.c]=p});prepFalta();fillSelects();fillMesa();fillVdr();
+  ALL=res.pdv||[];BY={};ALL.forEach(p=>{prep(p);BY[p.c]=p});prepFalta();fillSelects();fillMesa();fillVdr();
 }
 function keep(res){LS.set('tok',res.token);if(!LS.set('cache',{t:Date.now(),perfil:res.perfil,vdr:res.vdr,meta:res.meta,pdv:res.pdv,drv:res.drv||{}}))LS.del('cache')}
 async function login(P,pw){
@@ -493,7 +492,7 @@ function pedirClave(tok,primera){
   });
 }
 /* si hay una versión nueva publicada, recarga la página una sola vez para tomarla */
-const APPV=22;
+const APPV=23;
 function chkVer(){if(location.protocol!=='https:')return;
   fetch('sw.js?v='+Date.now(),{cache:'no-store'}).then(r=>r.text()).then(t=>{const m=t.match(/negpdv-v(\d+)/);
     if(m&&+m[1]>APPV&&sessionStorage.getItem('negpdv.rl')!==m[1]){sessionStorage.setItem('negpdv.rl',m[1]);location.reload()}}).catch(()=>{})}
@@ -693,6 +692,7 @@ const KCH=[['Fechas distintas','Fechas distintas','am','El contrato del Drive y 
 const anul=p=>/anulad/i.test(p.mesa||'');
 const verCtl=()=>S.perfil?.rol==='ana'||S.perfil?.rol==='sup';  // pestaña Control: analista (todo) y supervisores (su mesa)
 const KDA=[['nvdr','Sin promotor',p=>p.vdr==null&&!anul(p),'am','No tienen VDR: no los ve ningún promotor.'],
+  ['anu','Anulados con negociación',p=>anul(p),'am','No están en el padrón o figuran anulados. Solo los ven el jefe y vos.'],
   ['tmp','Temporada asignada',p=>p.asig&&/temporada/i.test(p.asig),'','VDR 998 asignado al promotor con más PDV de la localidad.'],
   ['rea','Reasignados a mano',p=>p.asig&&!/temporada/i.test(p.asig),'','Cargados en REASIGNAR.'],
   ['drv','Subidos al Drive, falta leer',p=>!!p.drv,'','Archivos nuevos en la carpeta de contratos que todavía no se cargaron en la app.'],
@@ -704,10 +704,10 @@ let kSel='';
 function rControl(){
   const B=base();
   $('kSub').textContent=`${scope()} · datos al ${META.actualizado?fD(String(META.actualizado).slice(0,10)):'—'}${META.histDesde?' · historial desde el '+fD(META.histDesde):''}`;
-  const ana=isAna(),KD=KDA;
+  const ana=isAna(),KD=ana?KDA:KDA.filter(z=>z[0]!=='anu');
   $('kAvG').hidden=!ana;$('kCsv').textContent=ana?'Descargar Excel (todos los PDV)':'Descargar Excel (toda la mesa)';
   $('kCsvT').textContent=ana?'Con un filtro de mesa o promotor arriba, baja solo esos.':'Con un promotor elegido arriba, baja solo sus clientes.';
-  const av=(META.avisos||[]).map(x=>String(x).replace('quedan como anulados (los ve solo el jefe)','quedan como anulados y no se muestran en la app'));
+  const av=META.avisos||[];
   $('kAv').innerHTML=av.length?`<ul class="avs">${av.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'<p class="empty">La última actualización no dejó avisos.</p>';
   $('kChess').innerHTML=KCH.map(([k,t,c])=>{const n=B.filter(p=>p.ctrl===k).length;return `<button type="button" class="${n?c:''}" data-k="ch:${esc(k)}"${kSel==='ch:'+k?' aria-pressed="true"':''}><b>${n}</b><span>${esc(t)}</span></button>`}).join('')
     +`<button type="button" data-k="ch:" ${kSel==='ch:'?'aria-pressed="true"':''}><b>${B.filter(p=>!p.nct&&p.e!=='sin'&&!p.hb).length}</b><span>Con negociación y sin contrato</span></button>`;
