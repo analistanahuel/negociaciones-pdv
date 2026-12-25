@@ -321,6 +321,8 @@ details summary{cursor:pointer;color:var(--pr);min-height:36px;display:flex;alig
 .ntp .no b{color:var(--mut);font-weight:400}
 .nth{margin:14px 0 6px;font-size:14px;color:var(--mut);font-weight:600}
 .chip.neg{border-color:var(--chart)}
+.chip.anu{border-color:var(--am);color:var(--am);background:var(--ams);font-weight:600}
+.dh .chips .chip.anu{background:var(--ams);color:var(--am);border-color:var(--am)}
 .bsc{margin-top:12px}
 .scp{margin-top:12px}
 .scp .bar{display:block;height:10px}
@@ -409,7 +411,8 @@ const scope=()=>{const P=S.perfil;if(!P)return'';if(P.rol==='prom')return vName(
   return (todo(P.rol)?(S.mesa?`Mesa ${S.mesa}`:'Todas las mesas'):`Mesa ${P.id}`)+(S.vdr?' · '+vName(+S.vdr):'')};
 const base=()=>{const P=S.perfil;if(!P)return[];return ALL.filter(p=>P.rol==='prom'?String(p.vdr)===P.id:
   (todo(P.rol)?(!S.mesa||p.mesa===S.mesa):p.mesa===P.id)&&(!S.vdr||String(p.vdr)===S.vdr))};
-const chipsOf=p=>`<span class="chips">${[p.can,p.sub].filter(Boolean).map(x=>`<span class="chip">${esc(x)}</span>`).join('')}${p.polo?'<span class="chip polo">Polo</span>':''}${p.nt.filter(t=>t!=='Descuento en factura').map(t=>`<span class="chip neg">${esc(t)}</span>`).join('')}${p.asig?`<span class="chip">${/temporada/i.test(p.asig)?'Temporada':'Reasignado'}</span>`:''}${p.hb?'<span class="chip">Ya no está en Chess</span>':''}${p.tg.map(t=>`<span class="chip">${esc(t)}</span>`).join('')}</span>`;
+const isAnu=p=>!!p.anu||/anulad/i.test(p.mesa||'');  // anulado en Chess (no está en el padrón)
+const chipsOf=p=>`<span class="chips">${[p.can,p.sub].filter(Boolean).map(x=>`<span class="chip">${esc(x)}</span>`).join('')}${p.polo?'<span class="chip polo">Polo</span>':''}${p.nt.filter(t=>t!=='Descuento en factura').map(t=>`<span class="chip neg">${esc(t)}</span>`).join('')}${p.asig?`<span class="chip">${/temporada/i.test(p.asig)?'Temporada':'Reasignado'}</span>`:''}${p.hb?'<span class="chip">Ya no está en Chess</span>':''}${isAnu(p)?'<span class="chip anu">Anulado en Chess</span>':''}${p.tg.map(t=>`<span class="chip">${esc(t)}</span>`).join('')}</span>`;
 function row(p,withDate){
   const d=pdt(p.ven);
   const dt=withDate?(d?`<span class="dt"><b>${d.getDate()}</b><span>${MES[d.getMonth()]}</span></span>`:'<span class="dt"><b>–</b><span>s/f</span></span>'):'';
@@ -492,7 +495,7 @@ function pedirClave(tok,primera){
   });
 }
 /* si hay una versión nueva publicada, recarga la página una sola vez para tomarla */
-const APPV=23;
+const APPV=24;
 function chkVer(){if(location.protocol!=='https:')return;
   fetch('sw.js?v='+Date.now(),{cache:'no-store'}).then(r=>r.text()).then(t=>{const m=t.match(/negpdv-v(\d+)/);
     if(m&&+m[1]>APPV&&sessionStorage.getItem('negpdv.rl')!==m[1]){sessionStorage.setItem('negpdv.rl',m[1]);location.reload()}}).catch(()=>{})}
@@ -637,7 +640,7 @@ function falta(p){
   return r;
 }
 function falta0(p){
-  if(/anulad/i.test(p.mesa||''))return null;
+  if(isAnu(p))return null;
   const cts=p.cts||[],m=cts[p.mi??0],pe=p.pend||[];
   if(p.hb&&!pe.length)return null;  // la negociación ya no está en Chess: no hace falta pedir contrato
   const pt=pe.map(x=>`${x.est||'Pendiente'}${x.com?': '+x.com:''}`).join(' · ');
@@ -655,7 +658,7 @@ function falta0(p){
     if(vc<T&&ve>=T)return{k:'ven',txt:`El contrato venció el ${fD(m.vc)} y la negociación en Chess sigue hasta el ${fD(p.ven)}. Falta el contrato renovado.`,sh:`renovación (el contrato venció el ${fD(m.vc)})`}}
   return null;
 }
-function prepFalta(){CAD={};ALL.forEach(p=>{if(!(p.cts||[]).length&&p.r&&!/anulad/i.test(p.mesa||''))CAD[p.r]=(CAD[p.r]||0)+1});ALL.forEach(p=>{p.flt=falta(p)})}
+function prepFalta(){CAD={};ALL.forEach(p=>{if(!(p.cts||[]).length&&p.r&&!isAnu(p))CAD[p.r]=(CAD[p.r]||0)+1});ALL.forEach(p=>{p.flt=falta(p)})}
 const fList=()=>base().filter(p=>p.flt);
 function fRow(p){const f=p.flt;
   return `<button class="row nodate" type="button" data-c="${p.c}"><span class="rm"><b>${esc(p.nm)}</b><small>#${p.c}${p.loc?' · '+esc(p.loc):''}${p.vdr!=null?' · '+esc(vName(p.vdr)):''}</small><small class="why">${esc(f.txt)}</small>${f.cad?'<span class="chips"><span class="chip">Cadena</span></span>':''}</span><span class="rr">${pill(p)}<small>${fB(p.bu)} bultos</small></span></button>`}
@@ -689,10 +692,10 @@ const KCH=[['Fechas distintas','Fechas distintas','am','El contrato del Drive y 
   ['Contrato vencido; negociación activa en Chess','Contrato vencido y Chess vigente','cr','Falta el contrato renovado o la negociación quedó vieja en Chess.'],
   ['Contrato sin fecha de vencimiento','Contrato sin vencimiento','am','El contrato no dice hasta cuándo rige.'],
   ['Coincide con Chess','Coinciden','','Contrato y Chess vencen con menos de 60 días de diferencia.']];
-const anul=p=>/anulad/i.test(p.mesa||'');
+const anul=isAnu;
 const verCtl=()=>S.perfil?.rol==='ana'||S.perfil?.rol==='sup';  // pestaña Control: analista (todo) y supervisores (su mesa)
 const KDA=[['nvdr','Sin promotor',p=>p.vdr==null&&!anul(p),'am','No tienen VDR: no los ve ningún promotor.'],
-  ['anu','Anulados con negociación',p=>anul(p),'am','No están en el padrón o figuran anulados. Solo los ven el jefe y vos.'],
+  ['anu','Anulados con negociación',p=>anul(p),'am','No están en el padrón de Chess o figuran anulados. Se muestran con su último promotor; los que no tienen promotor conocido solo los ven el jefe y el analista.'],
   ['tmp','Temporada asignada',p=>p.asig&&/temporada/i.test(p.asig),'','VDR 998 asignado al promotor con más PDV de la localidad.'],
   ['rea','Reasignados a mano',p=>p.asig&&!/temporada/i.test(p.asig),'','Cargados en REASIGNAR.'],
   ['drv','Subidos al Drive, falta leer',p=>!!p.drv,'','Archivos nuevos en la carpeta de contratos que todavía no se cargaron en la app.'],
@@ -704,7 +707,7 @@ let kSel='';
 function rControl(){
   const B=base();
   $('kSub').textContent=`${scope()} · datos al ${META.actualizado?fD(String(META.actualizado).slice(0,10)):'—'}${META.histDesde?' · historial desde el '+fD(META.histDesde):''}`;
-  const ana=isAna(),KD=ana?KDA:KDA.filter(z=>z[0]!=='anu');
+  const ana=isAna(),KD=KDA;
   $('kAvG').hidden=!ana;$('kCsv').textContent=ana?'Descargar Excel (todos los PDV)':'Descargar Excel (toda la mesa)';
   $('kCsvT').textContent=ana?'Con un filtro de mesa o promotor arriba, baja solo esos.':'Con un promotor elegido arriba, baja solo sus clientes.';
   const av=META.avisos||[];
@@ -764,9 +767,9 @@ function libro(L){
   const id=p=>[p.c,p.n||p.r||'',p.mesa||'',vNom(p.vdr)],idC=[['Código',9],['Fantasía',28],['Mesa',11],['Promotor',20]];
   const mb=META.mesBul?MES[+META.mesBul.slice(5)-1]+' '+META.mesBul.slice(0,4):'';
   const H=[];
-  H.push({nombre:'PDV',cols:[...idC,['Razón social',30],['Supervisor',12],['VDR',6],['Localidad',20],['Canal',8],['Subcanal',20],['Polo',6],['Tipo de acuerdo',22],['Negociación en Chess',30],['Estado',16],['Inicio Chess',12],['Vence Chess',12],['Días para vencer',9],['Ya no está en Chess',9],['Bultos '+PER,10],['Importe neto',13],['% desc. real',8],['Documentos en el Drive',9],['Contrato principal',34],['Fecha del acuerdo',12],['Vence contrato',12],['Chess contra contrato',26],['Qué se le pide al PDV',60],['Compromiso del cliente',60],['Lo que da Vifood',60],['Tomado de',30],['Falta en el Drive',50],['Pendiente',40]],
+  H.push({nombre:'PDV',cols:[...idC,['Razón social',30],['Supervisor',12],['VDR',6],['Localidad',20],['Canal',8],['Subcanal',20],['Polo',6],['Tipo de acuerdo',22],['Negociación en Chess',30],['Estado',16],['Inicio Chess',12],['Vence Chess',12],['Días para vencer',9],['Ya no está en Chess',9],['Anulado en Chess',9],['Bultos '+PER,10],['Importe neto',13],['% desc. real',8],['Documentos en el Drive',9],['Contrato principal',34],['Fecha del acuerdo',12],['Vence contrato',12],['Chess contra contrato',26],['Qué se le pide al PDV',60],['Compromiso del cliente',60],['Lo que da Vifood',60],['Tomado de',30],['Falta en el Drive',50],['Pendiente',40]],
     rows:L.map(p=>{const m=(p.cts||[])[p.mi??0]||null,q=pideX(p);
-      return [...id(p),p.r||'',p.sup||'',p.vdr??'',p.loc||'',p.can||'',p.sub||'',p.polo?'SI':'NO',(p.tg||[]).join(' · '),p.nt.join(' · '),EST_TXT[p.e]||'',xD(p.ini),xD(p.ven),p.d??'',p.hb?'SI':'',p.bu||0,p.inet||0,p.pd!=null?Math.round(p.pd*10000)/100:'',p.nct||0,
+      return [...id(p),p.r||'',p.sup||'',p.vdr??'',p.loc||'',p.can||'',p.sub||'',p.polo?'SI':'NO',(p.tg||[]).join(' · '),p.nt.join(' · '),EST_TXT[p.e]||'',xD(p.ini),xD(p.ven),p.d??'',p.hb?'SI':'',isAnu(p)?'SI':'',p.bu||0,p.inet||0,p.pd!=null?Math.round(p.pd*10000)/100:'',p.nct||0,
         m?m.tipo||'':'',m?xD(m.fa)||m.ftxt||'':'',m?xD(m.vc):'',p.ctrl||'',q.mot||'',q.cp||'',q.vif||'',q.de||'',p.flt?p.flt.txt:'',(p.pend||[]).map(x=>`${x.est||'Pendiente'}${x.com?': '+x.com:''}`).join(' · ')]})});
   const dv=[];L.forEach(p=>{const g=new Map();(p.dsc||[]).forEach(([n,v])=>g.set(n,[v,'']));p.var.forEach(([n,v])=>g.set(n,[(g.get(n)||[''])[0],v]));
     g.forEach(([d,v],n)=>dv.push([...id(p),p.can||'',p.sub||'',EST_TXT[p.e]||'',xD(p.ven),p.hb?'SI':'',n,CATX[catGrupo(n)],d,v]))});

@@ -30,7 +30,7 @@ var HOJAS = {
   CON: 'CONTRATOS', PEN: 'PENDIENTES', POLO: 'POLO', MESAS: 'MESAS', REA: 'REASIGNAR',
   USR: 'USUARIOS', CFG: 'CONFIG', APP: 'APP', HIS: 'HISTORIAL', VEND: 'VENDEDORES', CAN: 'CANALES', DRV: 'DRIVE NUEVOS'
 };
-var VERSION_ = '24/12 (historial con fechas fijas + revisión del Drive por carpetas, también meses viejos)';  // se muestra al actualizar, para saber qué código está pegado
+var VERSION_ = '25/12 (anulados con su último promotor; historial con fechas fijas; revisión del Drive por carpetas)';  // se muestra al actualizar, para saber qué código está pegado
 var HIS_COLS = ['Cod cliente', 'Razón social', 'Fantasía', 'VDR', 'Mesa', 'Fecha inicio', 'Fecha fin', 'Descuentos', 'Bultos variables', 'Primera vez visto', 'Última vez visto'];
 var TOKEN_DIAS = 60;   // la sesión dura 60 días en el celular
 var MAX_FALLOS = 5;    // intentos fallidos antes de bloquear 15 minutos
@@ -706,7 +706,7 @@ function construir_(T, fd, hoy) {
   });
   var CANM = {};  // subcanal -> canal (pestaña CANALES)
   (T.CAN || []).forEach(function (o) { var sb = norm_(txt_(col_(o, ['Subcanal']))), cn = txt_(col_(o, ['Canal'])); if (sb && cn) CANM[sb] = cn; });
-  var hayPad = T.PAD.length > 0, sinPad = 0;
+  var hayPad = T.PAD.length > 0, sinPad = 0, anuSinVdr = 0;
   // ---- polo ----
   var POLO = {};
   T.POLO.forEach(function (o) {
@@ -818,6 +818,10 @@ function construir_(T, fd, hoy) {
       pri: fecha_(col_(o, ['Primera vez visto']), fd), ult: fecha_(col_(o, ['Última vez visto']), fd) };
     if (h.c != null && h.fin) H[hkey(h)] = h;
   });
+  // último promotor conocido de cada cliente según el historial (para seguir mostrando a los anulados con su promotor)
+  var HV = {};
+  for (var hkv in H) { var hv = H[hkv]; if (hv.vdr == null || hv.vdr === 998) continue;
+    if (!HV[hv.c] || String(hv.ult || '') >= String(HV[hv.c].ult || '')) HV[hv.c] = { vdr: hv.vdr, ult: hv.ult }; }
   var hAntes = {}; for (var hk in H) hAntes[H[hk].c] = 1;
   var nHAntes = Object.keys(hAntes).length, nNeg = Object.keys(NEG).length;
   // si la base nueva vino incompleta (menos de la mitad de los clientes), no se toca el historial
@@ -833,7 +837,7 @@ function construir_(T, fd, hoy) {
     if (!fin) return;
     var n0 = neg[0], pad = PAD[c] || {}, k = c + '|' + ini + '|' + fin, h = H[k] || (H[k] = { c: Number(c), ini: ini, fin: fin, pri: hoy });
     h.r = txt_(col_(n0, ['Descripcion Cliente'])) || h.r;
-    h.n = (Object.prototype.hasOwnProperty.call(n0, 'nombre contacto') ? null : txt_(col_(n0, ['Contacto', 'FANTASIA']))) || txt_(col_(pad, ['Nombre de fantasia'])) || h.n;
+    h.n = (Object.prototype.hasOwnProperty.call(n0, 'nombre contacto') ? null : sinAnul_(txt_(col_(n0, ['Contacto', 'FANTASIA'])))) || txt_(col_(pad, ['Nombre de fantasia'])) || sinAnul_(h.n);
     h.dsc = pctLista_(neg, ['Descripción'], ['Bonif. parc. cond. (%)']);
     h.bvar = pctLista_(neg, ['Descripción'], ['Bultos variables (%)']);
     h.ult = hoy;
@@ -877,7 +881,15 @@ function construir_(T, fd, hoy) {
     if (!sup && vdr != null && VEND[vdr]) sup = VEND[vdr];
     if (!sup && vdr != null && supPorVdr[vdr]) sup = masFrecuente_(supPorVdr[vdr]);
     // anulado: marcado así en el padrón, o con el padrón cargado y el cliente no figura (el padrón de Chess no trae los anulados)
-    if (norm_(col_(pad, ['Anulado']) || '') === 'si' || (hayPad && !PAD[c])) { sup = 'anulado'; vdr = null; if (!PAD[c] && neg.length) sinPad++; }
+    // se siguen mostrando con su último promotor (ruta de la plantilla de Chess o historial), con la marca anu;
+    // si no hay promotor conocido quedan en la mesa "anulado" (los ven solo el jefe y el analista)
+    var anu = norm_(col_(pad, ['Anulado']) || '') === 'si' || (hayPad && !PAD[c]);
+    if (anu) {
+      if (!PAD[c] && neg.length) sinPad++;
+      if (vdr == null && HV[c]) vdr = HV[c].vdr;
+      sup = vdr != null && vdr !== 998 ? (VEND[vdr] || (supPorVdr[vdr] ? masFrecuente_(supPorVdr[vdr]) : null)) : null;
+      if (!sup || /anulad/i.test(sup)) { sup = 'anulado'; vdr = null; if (neg.length) anuSinVdr++; }
+    }
     var ini = null, ven = null;
     neg.forEach(function (o) {
       var a = fecha_(col_(o, ['Fecha inicio']), fd), b = fecha_(col_(o, ['Fecha fin']), fd);
@@ -893,7 +905,7 @@ function construir_(T, fd, hoy) {
     var v = V[c] || { bu: 0, bc: 0, bun: 0, bag: 0, bot: 0, ib: 0, idc: 0, inet: 0, m: M.map(function () { return null; }) };
     var r = {
       c: c,
-      n: (cruda ? null : txt_(col_(n0, ['Contacto', 'FANTASIA']))) || txt_(col_(pad, ['Nombre de fantasia'])) || (hu ? hu.n : null),
+      n: (cruda ? null : sinAnul_(txt_(col_(n0, ['Contacto', 'FANTASIA'])))) || txt_(col_(pad, ['Nombre de fantasia'])) || (hu ? sinAnul_(hu.n) : null),
       r: txt_(col_(n0, ['Descripcion Cliente'])) || txt_(col_(pad, ['Razon social'])) || (hu ? hu.r : null),
       loc: txt_(col_(pad, ['Descripcion localidad'])),
       sup: sup, mesa: sup ? (MESA[String(sup).toUpperCase()] || sup) : (hb && hu.mesa ? hu.mesa : null), vdr: vdr,
@@ -922,10 +934,11 @@ function construir_(T, fd, hoy) {
       ib: Math.round(v.ib), idc: Math.round(v.idc), inet: Math.round(v.inet),
       pd: v.ib ? Math.round(v.idc / v.ib * 10000) / 10000 : null
     };
+    if (anu) r.anu = 1;
     return r;
   });
 
-  if (sinPad) avisos.push(sinPad + ' clientes con negociación no están en el padrón: quedan como anulados (los ve solo el jefe). Si alguno es nuevo, pegá el padrón actualizado.');
+  if (sinPad) avisos.push(sinPad + ' clientes con negociación no están en el padrón: quedan marcados como anulados y se muestran con su último promotor' + (anuSinVdr ? ' (' + anuSinVdr + ' sin promotor conocido los ven solo el jefe y el analista)' : '') + '. Si alguno es nuevo, pegá el padrón actualizado.');
 
   // ---- temporada: se asigna al promotor con más PDV en la misma localidad ----
   var proms = {};
@@ -1011,6 +1024,9 @@ function filtrar_(u, pdv) {
   if (u.rol === 'sup') return pdv.filter(function (p) { return p.mesa === u.id; });
   return pdv;
 }
+
+// en las bases armadas a mano, a los anulados la fantasía les queda "anulado" (la busca en el padrón): no es un nombre
+function sinAnul_(t) { return t && /^anulad/i.test(String(t).trim()) ? null : t; }
 
 function respuestaDatos_(u, D, token, USR) {
   var pdv = filtrar_(u, D.pdv), todo = {}, drv = {};
